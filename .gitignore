@@ -1,0 +1,25 @@
+# Gradle
+.gradle/
+build/
+**/build/
+*.class
+
+# Local configuration
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# macOS
+.DS_Store
+
+# Android
+*.apk
+*.aar
+*.ap_
+*.dex
+proguard/
+captures/
