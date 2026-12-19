@@ -11,22 +11,73 @@ package io.github.easemobcommunity.emkit.core
  *   on(op, listener)         – observe successful results
  *   intents                  – IntentSystem
  *   flows                    – FlowRegistry
+ *   createSession(session)   – add a live session to the session table
+ *   getSession(sessionId)    – look up a live session (null if gone / process died)
+ *   removeSession(sessionId) – remove a finished or cancelled session
+ *   onFlowEvent(listener)    – subscribe to Completed / Cancelled / Failed events
  */
 object EmKit {
     val intents = IntentSystem()
     val flows = FlowRegistry()
 
+    // ---- Op table ----
+
     private val impls = mutableMapOf<String, suspend (Any?, OpContext) -> Any?>()
     private val interceptors = mutableMapOf<String, MutableList<suspend (Any?, suspend (Any?) -> Any?) -> Any?>>()
     private val listeners = mutableMapOf<String, MutableList<(Any?, Any?) -> Unit>>()
+
+    // ---- Session table ----
+
+    /**
+     * Live sessions keyed by sessionId.
+     * `internal` so unit tests in the same module can verify session cleanup (T10).
+     */
+    internal val sessions = mutableMapOf<String, FlowSession>()
+
+    // ---- Flow event listeners ----
+
+    private val flowEventListeners = mutableListOf<(FlowEvent) -> Unit>()
+
+    // ---- Lifecycle ----
 
     fun reset() {
         impls.clear()
         interceptors.clear()
         listeners.clear()
+        sessions.clear()
+        flowEventListeners.clear()
         intents.reset()
         flows.reset()
     }
+
+    // ---- Session management ----
+
+    fun createSession(session: FlowSession) {
+        sessions[session.sessionId] = session
+    }
+
+    fun getSession(sessionId: String): FlowSession? = sessions[sessionId]
+
+    fun removeSession(sessionId: String) {
+        sessions.remove(sessionId)
+    }
+
+    // ---- Flow events ----
+
+    /** Subscribe to flow lifecycle events (Completed / Cancelled / Failed). */
+    fun onFlowEvent(listener: (FlowEvent) -> Unit) {
+        flowEventListeners.add(listener)
+    }
+
+    /**
+     * Emit a flow event to all registered listeners.
+     * `internal` — only called by [io.github.easemobcommunity.emkit.ui.KitViewModel].
+     */
+    internal fun emitFlowEvent(event: FlowEvent) {
+        flowEventListeners.forEach { it(event) }
+    }
+
+    // ---- Op system ----
 
     @Suppress("UNCHECKED_CAST")
     fun <I, O> register(op: Op<I, O>, impl: suspend (I, OpContext) -> O) {

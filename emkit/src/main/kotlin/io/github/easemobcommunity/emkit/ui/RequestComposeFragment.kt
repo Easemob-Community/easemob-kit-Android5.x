@@ -22,28 +22,31 @@ import androidx.compose.ui.unit.dp
 /**
  * Built-in "requestCompose" step.
  *
- * Draft persistence:
- *   - Within a session (back/forward navigation): draft is stored in [KitViewModel.stepDrafts]
- *     and read as the initial value. Text changes are propagated live to the ViewModel.
- *   - Within an Activity recreation (T8): [rememberSaveable] saves the in-memory text in
- *     the Fragment's SavedInstanceState. After recreation the same text re-appears.
+ * Draft persistence (v2 — session-table design):
+ *   - On open: reads [ContactAddData.reason] from the live session as the initial value.
+ *   - On every keystroke: writes [ContactAddData.reason] directly to [flowSession].
+ *   - On "发送": reason is already written; calls [submitOk] to advance the flow.
+ *   - On back: [BaseStepFragment]'s callback posts [PageResult.Back] with no data.
+ *     The session's reason field retains whatever the user last typed, so reopening the
+ *     step (after forward navigation again) sees the previously typed value.
  *
- *   Both mechanisms work together: on first display (forward) the ViewModel's draft is used
- *   as the initial value; rememberSaveable handles the recreation case thereafter.
+ * No ViewModel draft map — the session is the single source of truth.
+ * [rememberSaveable] is NOT needed here: session.data.reason is the durable store.
  */
 class RequestComposeFragment : BaseStepFragment() {
     override val stepId = "requestCompose"
 
     @Composable
     override fun StepContent() {
-        // Initial value: saved draft (from ViewModel, survives pop/push) or empty.
-        val initial = viewModel.getDraft(stepId, "reason") as? String ?: ""
-
-        // rememberSaveable survives Activity recreation (same Fragment instance lifetime).
+        val session = flowSession
+        // Initial value: whatever was last saved to the session (or empty on first entry).
+        val initial = session?.data?.reason ?: ""
         var text by rememberSaveable { mutableStateOf(initial) }
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -51,8 +54,8 @@ class RequestComposeFragment : BaseStepFragment() {
                 value = text,
                 onValueChange = { newText ->
                     text = newText
-                    // Live-save to ViewModel so a re-pushed Fragment picks it up.
-                    viewModel.saveDraft(stepId, "reason", newText)
+                    // Live-write draft into session data — no ViewModel map needed.
+                    session?.data?.reason = newText
                 },
                 label = { Text("申请理由") },
                 modifier = Modifier.fillMaxWidth(),
@@ -60,7 +63,7 @@ class RequestComposeFragment : BaseStepFragment() {
             )
             Spacer(Modifier.height(16.dp))
             Button(onClick = {
-                flowCtx.data.reason = text
+                // Reason is already written; just advance the flow.
                 submitOk()
             }) {
                 Text("发送")

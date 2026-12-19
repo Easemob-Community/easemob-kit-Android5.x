@@ -14,24 +14,22 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Built-in "userProfile" step.
- * Shows the userId and an "加好友" button that advances the flow.
+ * Reads userId from the live [FlowSession] and shows an "加好友" button.
  */
 class UserProfileFragment : BaseStepFragment() {
     override val stepId = "userProfile"
 
     @Composable
     override fun StepContent() {
+        val userId = flowSession?.data?.userId ?: ""
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(text = "User: ${flowCtx.data.userId}", modifier = Modifier)
+            Text(text = "User: $userId")
             Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = { submitOk() },
-                modifier = Modifier
-            ) {
+            Button(onClick = { submitOk() }) {
                 Text("加好友")
             }
         }
