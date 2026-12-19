@@ -245,6 +245,23 @@ object EmKitSdk {
                 val state = ConnectionState.DISCONNECTED
                 connectionListeners.forEach { it(state) }
             }
+
+            override fun onOfflineMessageSyncFinish() {
+                reconnectReconcile(emClient)
+            }
+
+            // Post-login sync of the conversation list from the server. The SDK fires
+            // this on its own (default dataSyncType = CONVERSATIONS); reload after it.
+            override fun onDataSyncFinish(
+                type: com.hyphenate.chat.EMOptions.EMDataSyncType?,
+                errorCode: Int
+            ) {
+                if (type == com.hyphenate.chat.EMOptions.EMDataSyncType.CONVERSATIONS) {
+                    val convList = emClient.chatManager()?.getAllConversationsBySort()
+                        ?.map { it.toKitConversation() } ?: emptyList()
+                    DataLayer.upsertConversationList(convList)
+                }
+            }
         }
         sdkConnectionListener = connListener
         emClient.addConnectionListener(connListener)

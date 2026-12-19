@@ -164,17 +164,19 @@ class EmKitE2eTest {
 
     @Before
     fun setUp() {
-        // Ensure SDK is initialized; normally done by TestApplication.onCreate()
+        // Ensure SDK is initialized; normally done by TestApplication.onCreate().
+        // Assign appKey to a local first: inside apply {} the name `appKey` would bind
+        // to EMOptions.appkey (empty) instead of the companion field.
         if (!sdkInitialized) {
             val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
             if (appKey.isEmpty()) {
                 val resp = httpPost("$SERVER_BASE/api/login", """{"username":"$DEVICE_USER","password":"$PASS"}""")
                 appKey = JSONObject(resp).optString("appKey")
             }
-            val options = EMOptions().apply {
-                setAppKey(appKey)
-                setIncludeSendMessageInMessageListener(true)
-            }
+            val key = appKey
+            val options = EMOptions()
+            options.setAppKey(key)
+            options.setIncludeSendMessageInMessageListener(false)
             EMClient.getInstance().init(ctx, options)
             sdkInitialized = true
         }

@@ -14,12 +14,13 @@ import java.util.concurrent.TimeUnit
  * Custom Application class for androidTest.
  *
  * The Hyphenate SDK requires EMClient.init() to be called with an Application context
- * before any SDK APIs are used. Calling init() from @BeforeClass (on the instrumentation
- * thread) works for the sdkInited flag but the native EMAChatConfig state is NOT properly
- * set up, causing error 110 on loginWithToken.
+ * before any SDK APIs are used. Init from Application.onCreate() so the native layer
+ * initializes before any test code runs.
  *
- * The fix: init from Application.onCreate() so the native layer initializes with the
- * proper applicationContext on the main thread before any test code runs.
+ * Note: inside `EMOptions().apply { setAppKey(appKey) }` the unqualified `appKey`
+ * resolves to EMOptions' own `appkey` property (empty), not to the companion field —
+ * that silently passed an empty appKey and login failed with error 110. Keep the
+ * explicit `val key = appKey` below.
  */
 class TestApplication : Application() {
 
@@ -70,57 +71,17 @@ class TestApplication : Application() {
         // Application.onCreate() so that the native EMAChatConfig is properly initialized
         // before any test code calls loginWithToken.
         try {
-            val options = EMOptions().apply {
-                setAppKey(appKey)
-                // Let our own EMMessageListener see messages the device sends as well.
-                setIncludeSendMessageInMessageListener(true)
-            }
+            val key = appKey
+            val options = EMOptions()
+            options.setAppKey(key)
+            // Default: messages listeners only get received messages; own sent messages
+            // come back through the send callback with the server id.
+            options.setIncludeSendMessageInMessageListener(false)
             EMClient.getInstance().init(this, options)
-            Log.d(TAG, "SDK initialized; appKey=$appKey")
-
-            // Workaround: Hyphenate 5.2.1 nativeInit() may load appKey from a stale
-            // em_ap_config.json and ignore the in-memory value. Explicitly set the appKey
-            // on the native EMAChatConfig object via reflection so nativegetAppKey() returns
-            // the correct value and loginWithToken passes the error-110 guard.
-            if (appKey.isNotEmpty()) forceSetNativeAppKey(appKey)
+            Log.d(TAG, "SDK initialized; appKey=$key")
             sdkInitialized = true
         } catch (e: Exception) {
             Log.e(TAG, "SDK init failed: ${e.message}")
-        }
-    }
-
-    /**
-     * Reflection workaround: access EMChatConfigPrivate.a (EMAChatConfig) and call setAppKey.
-     *
-     * EMAChatConfig.setAppKey → nativesetAppKey stores the value directly in native memory,
-     * bypassing any stale state left by nativeInit(). Both getChatConfigPrivate().c() (appKey
-     * via getAppKey) and getChatConfigPrivate().b() (appId via getAppId) are checked in
-     * EMClient.loginWithToken; we only need the appKey path non-empty to pass the guard.
-     */
-    private fun forceSetNativeAppKey(key: String) {
-        try {
-            val configPrivate = EMClient.getInstance().chatConfigPrivate
-            if (configPrivate == null) {
-                Log.e(TAG, "forceSetNativeAppKey: getChatConfigPrivate() returned null")
-                return
-            }
-            val aField = configPrivate.javaClass.getDeclaredField("a")
-            aField.isAccessible = true
-            val emaConfig = aField.get(configPrivate)
-            if (emaConfig == null) {
-                Log.e(TAG, "forceSetNativeAppKey: EMAChatConfig field 'a' is null")
-                return
-            }
-            val setAppKeyMethod = emaConfig.javaClass.getMethod("setAppKey", String::class.java)
-            setAppKeyMethod.invoke(emaConfig, key)
-            val getAppKeyMethod = emaConfig.javaClass.getMethod("getAppKey")
-            val after = getAppKeyMethod.invoke(emaConfig) as? String ?: ""
-            Log.d(TAG, "forceSetNativeAppKey: appKey after set = '$after'")
-            if (after != key) {
-                Log.w(TAG, "forceSetNativeAppKey: mismatch! expected '$key' got '$after'")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "forceSetNativeAppKey failed: ${e.message}")
         }
     }
 
