@@ -3,32 +3,44 @@ package io.github.easemobcommunity.emkit
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hyphenate.EMCallBack
 import com.hyphenate.chat.EMClient
+import com.hyphenate.chat.EMConversation
 import com.hyphenate.chat.EMOptions
+import io.github.easemobcommunity.emkit.catalog.Attachment
 import io.github.easemobcommunity.emkit.catalog.ConnectionState
+import io.github.easemobcommunity.emkit.catalog.ContactSendRequestInput
 import io.github.easemobcommunity.emkit.catalog.ConversationLoadListInput
 import io.github.easemobcommunity.emkit.catalog.ConversationMarkReadInput
 import io.github.easemobcommunity.emkit.catalog.ConversationSetPinnedInput
 import io.github.easemobcommunity.emkit.catalog.ConversationType
+import io.github.easemobcommunity.emkit.catalog.GroupCreateInput
+import io.github.easemobcommunity.emkit.catalog.GroupDestroyInput
+import io.github.easemobcommunity.emkit.catalog.GroupFetchInfoInput
+import io.github.easemobcommunity.emkit.catalog.GroupLoadMembersInput
+import io.github.easemobcommunity.emkit.catalog.Location
 import io.github.easemobcommunity.emkit.catalog.Message
+import io.github.easemobcommunity.emkit.catalog.MessageDeleteInput
+import io.github.easemobcommunity.emkit.catalog.MessageDirection
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryInput
+import io.github.easemobcommunity.emkit.catalog.MessageRecallInput
 import io.github.easemobcommunity.emkit.catalog.MessageSendInput
 import io.github.easemobcommunity.emkit.catalog.MessageStatus
+import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.UserCard
 import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import io.github.easemobcommunity.emkit.sdk.KitConfig
-import kotlinx.coroutines.flow.first
+import io.github.easemobcommunity.emkit.sdk.nowEpochSeconds
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -36,22 +48,20 @@ import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
- * E2E instrumented tests for emkit Round 4 spike.
- * Tests run against real Hyphenate SDK + server-demo + peer-bot.
+ * 环信 UIKit 5.x Android 端一期真实端到端仪表盘测试（E1–E13）。
  *
- * device user: emkit_android_a
- * server-demo: http://10.0.2.2:3917
- * peer-bot:    http://10.0.2.2:3918
- * emulator:    emulator-5556
+ * 运行环境：
+ * - 真实环信 SDK：`io.hyphenate:hyphenate-chat:5.2.1`
+ * - 设备账号：`emkit_android_a`
+ * - 对端机器人：`emkit_bot`（`http://10.0.2.2:3918`）
+ * - 本地 AppServer：`http://10.0.2.2:3000`
+ * - 模拟器：`emulator-5556`
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -61,30 +71,27 @@ class EmKitE2eTest {
         private const val TAG = "EmKitE2eTest"
         private const val DEVICE_USER = "emkit_android_a"
         private const val BOT_USER = "emkit_bot"
-        private const val SERVER_BASE = "http://10.0.2.2:3917"
+        private const val SERVER_BASE = "http://10.0.2.2:3000"
         private const val BOT_BASE = "http://10.0.2.2:3918"
         private const val PASS = "emkit-e2e-pass"
         private const val POLL_TIMEOUT_MS = 20_000L
         private const val POLL_INTERVAL_MS = 500L
 
-        // Mirrored from TestApplication after @BeforeClass runs
-        @Volatile private var appKey: String = ""
-        @Volatile private var sdkInitialized = false
+        @Volatile
+        private var appKey: String = ""
 
-        @BeforeClass @JvmStatic
+        @Volatile
+        private var sdkInitialized = false
+
+        @BeforeClass
+        @JvmStatic
         fun suiteSetup() {
-            // SDK is already initialized by TestApplication.onCreate() before any test code
-            // runs. We just mirror the state here and ensure the device user exists.
             sdkInitialized = TestApplication.sdkInitialized
             appKey = TestApplication.appKey
             Log.d(TAG, "suiteSetup: sdkInitialized=$sdkInitialized appKey=$appKey")
-
-            // Ensure device user exists on the server
             val ensureResp = httpPost("$BOT_BASE/users/ensure", """{"users":["$DEVICE_USER"]}""")
             Log.d(TAG, "users/ensure: $ensureResp")
         }
-
-        // ---- HTTP helpers ----
 
         fun httpPost(url: String, body: String): String {
             val conn = URL(url).openConnection() as HttpURLConnection
@@ -123,14 +130,11 @@ class EmKitE2eTest {
             val body = """{"to":"$toUser","text":"$text"$extJson}"""
             val resp = httpPost("$BOT_BASE/send", body)
             Log.d(TAG, "botSend to=$toUser text='$text' resp=$resp")
-            val json = try { JSONObject(resp) } catch (e: Exception) {
-                Log.e(TAG, "botSend: JSON parse failed: $resp")
+            return try {
+                JSONObject(resp)
+            } catch (_: Exception) {
                 JSONObject()
             }
-            if (json.has("error")) {
-                Log.e(TAG, "botSend error: ${json.optString("error")} text='$text'")
-            }
-            return json
         }
 
         fun botInbox(fromUser: String, since: Long): List<JSONObject> {
@@ -145,8 +149,11 @@ class EmKitE2eTest {
             return JSONObject(resp).getString("token")
         }
 
-        // Poll until predicate is true or timeout
-        fun <T> pollUntil(timeoutMs: Long = POLL_TIMEOUT_MS, intervalMs: Long = POLL_INTERVAL_MS, supplier: () -> T?): T? {
+        fun <T> pollUntil(
+            timeoutMs: Long = POLL_TIMEOUT_MS,
+            intervalMs: Long = POLL_INTERVAL_MS,
+            supplier: () -> T?
+        ): T? {
             val deadline = System.currentTimeMillis() + timeoutMs
             while (System.currentTimeMillis() < deadline) {
                 val v = supplier()
@@ -155,18 +162,41 @@ class EmKitE2eTest {
             }
             return null
         }
+
+        /** 构造本地待发送文本消息的快捷方法 */
+        fun newLocalTextMessage(
+            conversationId: String,
+            type: ConversationType = ConversationType.SINGLE,
+            text: String,
+            ext: Map<String, String> = emptyMap()
+        ): Message {
+            val localId = "local-${UUID.randomUUID()}"
+            val now = nowEpochSeconds()
+            return Message(
+                messageId = localId,
+                localId = localId,
+                conversationId = conversationId,
+                conversationType = type,
+                from = DEVICE_USER,
+                to = conversationId,
+                type = MessageType.TEXT,
+                text = text,
+                timestamp = now,
+                localTimestamp = now,
+                status = MessageStatus.SENDING,
+                direction = MessageDirection.SEND,
+                ext = ext
+            )
+        }
     }
 
-    private fun setupKit(extraOptions: (() -> Unit)? = null) {
+    private fun setupKit() {
         val cfg = KitConfig(tokenProvider = { userId -> fetchToken(userId) })
         EmKitSdk.setup(EMClient.getInstance(), cfg)
     }
 
     @Before
     fun setUp() {
-        // Ensure SDK is initialized; normally done by TestApplication.onCreate().
-        // Assign appKey to a local first: inside apply {} the name `appKey` would bind
-        // to EMOptions.appkey (empty) instead of the companion field.
         if (!sdkInitialized) {
             val ctx = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
             if (appKey.isEmpty()) {
@@ -182,9 +212,10 @@ class EmKitE2eTest {
         }
         EmKit.reset()
         DataLayer.reset()
-        // Logout if logged in
         if (EMClient.getInstance().isLoggedIn) {
-            try { EMClient.getInstance().logout(false) } catch (_: Exception) {}
+            try {
+                EMClient.getInstance().logout(false)
+            } catch (_: Exception) {}
             Thread.sleep(500)
         }
     }
@@ -203,359 +234,451 @@ class EmKitE2eTest {
     }
 
     // ================================================================
-    // E1: Login - auth.login via tokenProvider; connection.changed CONNECTED
+    // E1: 登录与连接状态事件
     // ================================================================
     @Test
-    fun e1_login_connection_changed() { runBlocking {
+    fun e01_login_connection_changed(): Unit = runBlocking {
         setupKit()
-
         val events = mutableListOf<ConnectionState>()
         val cancel = EmKitSdk.onConnectionChanged { events.add(it) }
 
         EmKitSdk.login(DEVICE_USER)
 
-        // After login, should be connected
-        assertTrue("Should be logged in", EMClient.getInstance().isLoggedIn)
-        assertEquals("Current user", DEVICE_USER, EMClient.getInstance().currentUser)
+        assertTrue("应已登录", EMClient.getInstance().isLoggedIn)
+        assertEquals("当前用户应匹配", DEVICE_USER, EMClient.getInstance().currentUser)
 
-        // Poll for CONNECTED event
         val got = pollUntil { if (events.contains(ConnectionState.CONNECTED)) ConnectionState.CONNECTED else null }
-        assertNotNull("Should receive connection.changed CONNECTED", got)
+        assertNotNull("应收到 connection.changed CONNECTED", got)
         cancel()
-        Log.d(TAG, "E1 passed: connection events=$events")
-    } }
+    }
 
     // ================================================================
-    // E2: Offline messages - bot sends 3 msgs before login; after login
-    //     conversation list shows unread=3, last message text correct
+    // E2: 离线消息同步与会话列表展示
     // ================================================================
     @Test
-    fun e2_offline_messages_conversation_list() { runBlocking {
+    fun e02_offline_messages_conversation_list(): Unit = runBlocking {
         setupKit()
-
-        val since = System.currentTimeMillis()
-        // Uniqueness via ext.emkitRun; plain text to avoid content-moderation rejection
         val runId = UUID.randomUUID().toString()
-
-        // Bot sends 3 messages before login
         for (i in 1..3) {
-            val sr = botSend(DEVICE_USER, "emkit offline msg", mapOf("emkitRun" to runId, "msgN" to "$i"))
-            Log.d(TAG, "E2 botSend $i resp=$sr")
+            botSend(DEVICE_USER, "emkit offline msg", mapOf("emkitRun" to runId, "msgN" to "$i"))
             Thread.sleep(200)
         }
         Thread.sleep(500)
 
-        // Now login
         EmKitSdk.login(DEVICE_USER)
-
-        // Load conversations
         EmKit.run(Ops.conversationLoadList, ConversationLoadListInput())
 
-        // Poll for conversation with emkit_bot to appear with unread >= 3
         val conv = pollUntil {
             DataLayer.conversations.value.find { c ->
                 c.conversationId == BOT_USER && c.unreadCount >= 3
             }
         }
-        assertNotNull("Conversation with emkit_bot should appear with unread>=3", conv)
-        // Last message should be from this run
-        val lastMsg = conv!!.lastMessage
-        Log.d(TAG, "E2 lastMessage text=${lastMsg?.text} ext=${lastMsg?.ext} unread=${conv.unreadCount}")
-        assertTrue("Last message text should be emkit offline msg", lastMsg?.text == "emkit offline msg")
-        Log.d(TAG, "E2 passed")
-    } }
+        assertNotNull("会话列表中应出现 emkit_bot 且未读 >= 3", conv)
+        assertEquals("emkit offline msg", conv!!.lastMessage?.text)
+    }
 
     // ================================================================
-    // E3: Open conversation - load history 3 messages in order;
-    //     markRead → unread=0 from SDK
+    // E3: 打开会话加载历史消息 + 标为已读
     // ================================================================
     @Test
-    fun e3_open_conversation_load_history_mark_read() { runBlocking {
+    fun e03_open_conversation_load_history_mark_read(): Unit = runBlocking {
         setupKit()
-
-        // Uniqueness via ext.emkitRun; plain text to avoid content-moderation rejection
         val runId = UUID.randomUUID().toString()
-
-        // Bot sends 3 messages
         for (i in 1..3) {
-            val sr = botSend(DEVICE_USER, "emkit history msg", mapOf("emkitRun" to runId, "msgN" to "$i"))
-            Log.d(TAG, "E3 botSend $i resp=$sr")
+            botSend(DEVICE_USER, "emkit history msg", mapOf("emkitRun" to runId, "msgN" to "$i"))
             Thread.sleep(300)
         }
         Thread.sleep(500)
 
         EmKitSdk.login(DEVICE_USER)
-        Thread.sleep(1000) // allow SDK to sync offline messages
+        Thread.sleep(1000)
 
-        // Load history
-        EmKit.run(Ops.messageLoadHistory, MessageLoadHistoryInput(
-            conversationId = BOT_USER,
-            type = ConversationType.SINGLE,
-            limit = 20
-        ))
+        EmKit.run(
+            Ops.messageLoadHistory,
+            MessageLoadHistoryInput(conversationId = BOT_USER, type = ConversationType.SINGLE, limit = 20)
+        )
 
         val window = DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
         val ourMsgs = window.filter { it.ext["emkitRun"] == runId }
-        Log.d(TAG, "E3 window size=${window.size}, ourMsgs=${ourMsgs.size}")
-        assertTrue("Should have at least 3 messages from e3", ourMsgs.size >= 3)
+        assertTrue("历史消息中应包含本次发送的 3 条消息", ourMsgs.size >= 3)
 
-        // Check chronological order (serverTimestamp ascending)
-        val timestamps = ourMsgs.map { it.serverTimestamp }
-        assertEquals("Messages should be sorted by time", timestamps.sorted(), timestamps)
+        val timestamps = ourMsgs.map { it.timestamp }
+        assertEquals("历史消息应按时间升序排列", timestamps.sorted(), timestamps)
 
-        // markRead
-        EmKit.run(Ops.conversationMarkRead, ConversationMarkReadInput(
-            conversationId = BOT_USER,
-            type = ConversationType.SINGLE
-        ))
+        EmKit.run(Ops.conversationMarkRead, ConversationMarkReadInput(BOT_USER, ConversationType.SINGLE))
 
-        // Poll for unread=0 from SDK
         val unreadZero = pollUntil {
-            val sdkUnread = EMClient.getInstance().chatManager()
-                .getConversation(BOT_USER, com.hyphenate.chat.EMConversation.EMConversationType.Chat)
-                ?.getUnreadMsgCount() ?: -1
-            if (sdkUnread == 0) 0 else null
+            val u = EMClient.getInstance().chatManager()
+                .getConversation(BOT_USER, EMConversation.EMConversationType.Chat)
+                ?.unreadMsgCount ?: -1
+            if (u == 0) 0 else null
         }
-        assertNotNull("SDK unread should be 0 after markRead", unreadZero)
-
-        // DataLayer should also show 0
-        val dlUnread = DataLayer.conversations.value
-            .find { it.conversationId == BOT_USER }?.unreadCount ?: -1
-        assertEquals("DataLayer unread should be 0", 0, dlUnread)
-        Log.d(TAG, "E3 passed")
-    } }
+        assertNotNull("标已读后 SDK 未读数应归零", unreadZero)
+        val dlUnread = DataLayer.conversations.value.find { it.conversationId == BOT_USER }?.unreadCount ?: -1
+        assertEquals("DataLayer 未读数应归零", 0, dlUnread)
+    }
 
     // ================================================================
-    // E4: Send message - window transitions sending→sent; exactly 1 entry;
-    //     bot receives text
+    // E4: 真实发送文本消息，去重且对端 bot 收到
     // ================================================================
     @Test
-    fun e4_send_message() { runBlocking {
+    fun e04_send_text_message(): Unit = runBlocking {
         setupKit()
         EmKitSdk.login(DEVICE_USER)
         Thread.sleep(500)
 
         val testText = "e4-${UUID.randomUUID()}"
         val since = System.currentTimeMillis()
-
-        // Snapshot before send
-        val sendingStates = mutableListOf<MessageStatus>()
-        var localIdSeen: String? = null
-
-        // Set active conv so incoming echo is handled
         DataLayer.activeConversationKey = DataLayer.conversationKey(ConversationType.SINGLE, BOT_USER)
 
-        // Build input message (without ext for E4)
-        val inputMsg = Message(
-            messageId = "local-${UUID.randomUUID()}",
-            conversationId = BOT_USER,
-            conversationType = ConversationType.SINGLE,
-            from = DEVICE_USER,
-            to = BOT_USER,
-            type = "text",
-            text = testText
-        )
+        val inputMsg = newLocalTextMessage(BOT_USER, ConversationType.SINGLE, testText)
+        val output = EmKit.run(Ops.messageSend, MessageSendInput(inputMsg))
 
-        // Send
-        val output = EmKit.run(Ops.messageSend, MessageSendInput(message = inputMsg))
+        assertEquals(MessageStatus.SENT, output.message.status)
+        assertNotEquals(output.message.localId, output.message.messageId)
 
-        val sentMsg = output.message
-        Log.d(TAG, "E4 sent: msgId=${sentMsg.messageId} localId=${sentMsg.localId} status=${sentMsg.status}")
-
-        assertEquals("Status should be SENT", MessageStatus.SENT, sentMsg.status)
-        assertNotEquals("Server msgId should differ from localId", sentMsg.localId, sentMsg.messageId)
-
-        // Window should have exactly 1 message with this text (no dup local+server)
         val window = DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
-        val matchingInWindow = window.filter { it.text == testText }
-        Log.d(TAG, "E4 window size=${window.size} matchingInWindow=${matchingInWindow.size}")
-        // With includeSendMessageInMessageListener=true the SDK will also call onMessageReceived
-        // DataLayer upsert by messageId deduplicates, so there should be exactly 1
-        assertEquals("Should be exactly 1 message with our text", 1, matchingInWindow.size)
+        assertEquals("窗口中该消息应只出现一次", 1, window.count { it.text == testText })
 
-        // Bot should receive it
         val botMsg = pollUntil {
             botInbox(DEVICE_USER, since).firstOrNull { it.optString("text") == testText }
         }
-        assertNotNull("Bot should receive our message", botMsg)
-        Log.d(TAG, "E4 passed: botMsg=$botMsg")
-    } }
+        assertNotNull("对端 bot 应收到文本消息", botMsg)
+    }
 
     // ================================================================
-    // E5: Online receive - chat window open, bot sends 1 msg → appears once, unread=0
+    // E5: 在线收消息（窗口已打开）→ 仅出现一次且未读保持 0
     // ================================================================
     @Test
-    fun e5_online_receive_unread_stays_0() { runBlocking {
+    fun e05_online_receive_unread_stays_0(): Unit = runBlocking {
         setupKit()
         EmKitSdk.login(DEVICE_USER)
         Thread.sleep(500)
 
-        // Open conversation (mark as active so incoming marks read)
         DataLayer.activeConversationKey = DataLayer.conversationKey(ConversationType.SINGLE, BOT_USER)
-        // Clear unread baseline
         EMClient.getInstance().chatManager().asyncClearConversationUnreadMessageCount(
-            BOT_USER, object : com.hyphenate.EMCallBack {
+            BOT_USER,
+            object : EMCallBack {
                 override fun onSuccess() {}
                 override fun onError(code: Int, msg: String?) {}
             }
         )
         Thread.sleep(300)
 
-        val since = System.currentTimeMillis()
-        // Uniqueness via ext.emkitRun; plain text to avoid content-moderation rejection
         val runId = UUID.randomUUID().toString()
+        botSend(DEVICE_USER, "emkit test receive", mapOf("emkitRun" to runId))
 
-        // Bot sends 1 message while window is open
-        val sendResp = botSend(DEVICE_USER, "emkit test receive", mapOf("emkitRun" to runId))
-        Log.d(TAG, "E5 botSend resp=$sendResp")
-
-        // Poll for message in window matching our runId
         val msg = pollUntil {
-            DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
-                .firstOrNull { it.ext["emkitRun"] == runId }
+            DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).firstOrNull { it.ext["emkitRun"] == runId }
         }
-        assertNotNull("Message should appear in window", msg)
+        assertNotNull("在线消息应实时进入窗口", msg)
+        assertEquals(1, DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).count { it.ext["emkitRun"] == runId })
 
-        // Check no duplicates
-        val window = DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
-        val count = window.count { it.ext["emkitRun"] == runId }
-        assertEquals("Message should appear exactly once", 1, count)
-
-        // Unread should stay 0 (window is open)
-        val sdkUnread = EMClient.getInstance().chatManager()
-            .getConversation(BOT_USER, com.hyphenate.chat.EMConversation.EMConversationType.Chat)
-            ?.getUnreadMsgCount() ?: -1
-        Log.d(TAG, "E5 sdkUnread=$sdkUnread")
-        // Allow brief window for async clearUnread to complete
         val unreadZero = pollUntil {
             val u = EMClient.getInstance().chatManager()
-                .getConversation(BOT_USER, com.hyphenate.chat.EMConversation.EMConversationType.Chat)
-                ?.getUnreadMsgCount() ?: -1
+                .getConversation(BOT_USER, EMConversation.EMConversationType.Chat)
+                ?.unreadMsgCount ?: -1
             if (u == 0) 0 else null
         }
-        assertNotNull("Unread should be 0 while window open", unreadZero)
-        Log.d(TAG, "E5 passed")
-    } }
+        assertNotNull("会话打开状态下未读数应保持 0", unreadZero)
+    }
 
     // ================================================================
-    // E6: Intercept + write-back - intercept message.send adds ext.emkitTrace;
-    //     bot receives ext; data layer snapshot has ext
+    // E6: 拦截器改写扩展字段 + 写回数据层 + 对端收到扩展字段
     // ================================================================
     @Test
-    fun e6_intercept_ext_write_back() { runBlocking {
+    fun e06_intercept_ext_write_back(): Unit = runBlocking {
         setupKit()
         EmKitSdk.login(DEVICE_USER)
         Thread.sleep(500)
 
         val traceValue = UUID.randomUUID().toString()
-
-        // Register interceptor
         EmKit.intercept(Ops.messageSend) { input, next ->
             val modified = input.copy(
-                message = input.message.copy(
-                    ext = input.message.ext + ("emkitTrace" to traceValue)
-                )
+                message = input.message.copy(ext = input.message.ext + ("emkitTrace" to traceValue))
             )
             next(modified)
         }
 
         val testText = "e6-${UUID.randomUUID()}"
         val since = System.currentTimeMillis()
-
         DataLayer.activeConversationKey = DataLayer.conversationKey(ConversationType.SINGLE, BOT_USER)
 
-        val inputMsg = Message(
-            messageId = "local-${UUID.randomUUID()}",
-            conversationId = BOT_USER,
-            conversationType = ConversationType.SINGLE,
-            from = DEVICE_USER,
-            to = BOT_USER,
-            type = "text",
-            text = testText
-        )
-        val output = EmKit.run(Ops.messageSend, MessageSendInput(message = inputMsg))
+        val output = EmKit.run(Ops.messageSend, MessageSendInput(newLocalTextMessage(BOT_USER, text = testText)))
+        assertEquals(traceValue, output.message.ext["emkitTrace"])
 
-        // 1. Output message should have emkitTrace
-        val outExt = output.message.ext
-        Log.d(TAG, "E6 output.message.ext=$outExt")
-        assertEquals("Output message should carry emkitTrace", traceValue, outExt["emkitTrace"])
-
-        // 2. DataLayer snapshot should have emkitTrace
         val windowMsg = pollUntil {
             DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
                 .find { it.text == testText && it.ext["emkitTrace"] == traceValue }
         }
-        assertNotNull("DataLayer snapshot should have emkitTrace", windowMsg)
+        assertNotNull("DataLayer 应包含拦截器追加的 emkitTrace", windowMsg)
 
-        // 3. Bot inbox should show ext.emkitTrace
         val botMsg = pollUntil {
             botInbox(DEVICE_USER, since).firstOrNull { it.optString("text") == testText }
         }
-        assertNotNull("Bot should receive our message", botMsg)
-        // ext field in bot inbox
-        val botExt = botMsg?.optJSONObject("ext")
-        Log.d(TAG, "E6 botMsg ext=$botExt")
-        assertNotNull("Bot message should have ext", botExt)
-        assertEquals("Bot message ext.emkitTrace should match", traceValue, botExt?.optString("emkitTrace"))
-        Log.d(TAG, "E6 passed")
-    } }
+        assertNotNull("对端 bot 应收到消息", botMsg)
+        assertEquals(traceValue, botMsg?.optJSONObject("ext")?.optString("emkitTrace"))
+    }
 
     // ================================================================
-    // E7: Reconnect reconciliation - logout; bot sends 2 msgs; login again;
-    //     window has the 2 msgs each exactly once
+    // E7: 登出重连对账（离线期间 2 条消息不重不漏）
     // ================================================================
     @Test
-    fun e7_reconnect_reconcile() { runBlocking {
+    fun e07_reconnect_reconcile(): Unit = runBlocking {
         setupKit()
         EmKitSdk.login(DEVICE_USER)
         Thread.sleep(500)
-
-        // Initial load to establish conversation
         EmKit.run(Ops.conversationLoadList, ConversationLoadListInput())
         Thread.sleep(300)
 
-        // Logout (simulates disconnect)
         EMClient.getInstance().logout(false)
         Thread.sleep(500)
-
-        // Clear data layer (logout clears it per spec §7)
         DataLayer.reset()
         EmKit.reset()
 
-        // Bot sends 2 messages while offline; plain text, uniqueness via ext
         val runId = UUID.randomUUID().toString()
-        val r1 = botSend(DEVICE_USER, "emkit reconnect one", mapOf("emkitRun" to runId, "which" to "one"))
-        Log.d(TAG, "E7 botSend one resp=$r1")
+        botSend(DEVICE_USER, "emkit reconnect one", mapOf("emkitRun" to runId, "which" to "one"))
         Thread.sleep(200)
-        val r2 = botSend(DEVICE_USER, "emkit reconnect two", mapOf("emkitRun" to runId, "which" to "two"))
-        Log.d(TAG, "E7 botSend two resp=$r2")
+        botSend(DEVICE_USER, "emkit reconnect two", mapOf("emkitRun" to runId, "which" to "two"))
         Thread.sleep(500)
 
-        // Set active conversation for reconciliation
         DataLayer.activeConversationKey = DataLayer.conversationKey(ConversationType.SINGLE, BOT_USER)
-
-        // Re-setup and login
         setupKit()
         EmKitSdk.login(DEVICE_USER)
-        Thread.sleep(1000) // allow SDK to sync offline messages
+        Thread.sleep(1000)
 
-        // Load history to populate window
-        EmKit.run(Ops.messageLoadHistory, MessageLoadHistoryInput(
-            conversationId = BOT_USER,
-            type = ConversationType.SINGLE,
-            limit = 50
-        ))
-
+        EmKit.run(Ops.messageLoadHistory, MessageLoadHistoryInput(BOT_USER, ConversationType.SINGLE, limit = 50))
         val window = DataLayer.getWindow(ConversationType.SINGLE, BOT_USER)
-        Log.d(TAG, "E7 window size=${window.size}")
-        window.forEach { Log.d(TAG, "  msg: ${it.messageId} text=${it.text}") }
+        assertEquals(1, window.count { it.ext["emkitRun"] == runId && it.ext["which"] == "one" })
+        assertEquals(1, window.count { it.ext["emkitRun"] == runId && it.ext["which"] == "two" })
+    }
 
-        val t1msgs = window.filter { it.ext["emkitRun"] == runId && it.ext["which"] == "one" }
-        val t2msgs = window.filter { it.ext["emkitRun"] == runId && it.ext["which"] == "two" }
-        Log.d(TAG, "E7 t1 count=${t1msgs.size}, t2 count=${t2msgs.size}")
+    // ================================================================
+    // E8: 真实发送图片消息（真实上传 image.jpg 至环信服务器）
+    // ================================================================
+    @Test
+    fun e08_send_image_message(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
 
-        assertEquals("t1 message should appear exactly once", 1, t1msgs.size)
-        assertEquals("t2 message should appear exactly once", 1, t2msgs.size)
-        Log.d(TAG, "E7 passed")
-    } }
+        // 从 androidTest assets 拷贝真实测试图片到应用缓存目录
+        val testCtx = InstrumentationRegistry.getInstrumentation().context
+        val targetCtx = InstrumentationRegistry.getInstrumentation().targetContext
+        val imgFile = File(targetCtx.cacheDir, "e2e_image_${System.currentTimeMillis()}.jpg")
+        testCtx.assets.open("image.jpg").use { input ->
+            imgFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        assertTrue("测试图片文件应存在且非空", imgFile.exists() && imgFile.length() > 0)
+
+        val localId = "local-img-${UUID.randomUUID()}"
+        val now = nowEpochSeconds()
+        val imgMsg = Message(
+            messageId = localId,
+            localId = localId,
+            conversationId = BOT_USER,
+            conversationType = ConversationType.SINGLE,
+            from = DEVICE_USER,
+            to = BOT_USER,
+            type = MessageType.IMAGE,
+            attachment = Attachment(localPath = imgFile.absolutePath, fileName = "image.jpg"),
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = emptyMap()
+        )
+
+        val out = EmKit.run(Ops.messageSend, MessageSendInput(imgMsg))
+        assertEquals(MessageStatus.SENT, out.message.status)
+        assertEquals(MessageType.IMAGE, out.message.type)
+        assertFalse("图片上传成功后应有 remoteUrl", out.message.attachment?.remoteUrl.isNullOrEmpty())
+        imgFile.delete()
+    }
+
+    // ================================================================
+    // E9: 真实发送位置消息（GCJ-02）与名片消息（userCard）
+    // ================================================================
+    @Test
+    fun e09_send_location_and_user_card_messages(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
+
+        // 1. 位置消息（使用内置位置插件产出坐标）
+        val picked = EmKit.run(Ops.locationPick, Unit)
+        val locLocalId = "local-loc-${UUID.randomUUID()}"
+        val now = nowEpochSeconds()
+        val locMsg = Message(
+            messageId = locLocalId,
+            localId = locLocalId,
+            conversationId = BOT_USER,
+            conversationType = ConversationType.SINGLE,
+            from = DEVICE_USER,
+            to = BOT_USER,
+            type = MessageType.LOCATION,
+            location = picked.location,
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = mapOf("coordType" to "gcj02")
+        )
+        val locOut = EmKit.run(Ops.messageSend, MessageSendInput(locMsg))
+        assertEquals(MessageStatus.SENT, locOut.message.status)
+        assertEquals(MessageType.LOCATION, locOut.message.type)
+        assertNotNull("返回消息应包含位置信息", locOut.message.location)
+        assertEquals("gcj02", locOut.message.ext["coordType"])
+
+        // 2. 名片消息
+        val cardLocalId = "local-card-${UUID.randomUUID()}"
+        val cardMsg = Message(
+            messageId = cardLocalId,
+            localId = cardLocalId,
+            conversationId = BOT_USER,
+            conversationType = ConversationType.SINGLE,
+            from = DEVICE_USER,
+            to = BOT_USER,
+            type = MessageType.USER_CARD,
+            card = UserCard(userId = DEVICE_USER, nickname = "Android 测试号", avatarUrl = null),
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = emptyMap()
+        )
+        val cardOut = EmKit.run(Ops.messageSend, MessageSendInput(cardMsg))
+        assertEquals(MessageStatus.SENT, cardOut.message.status)
+        assertEquals(MessageType.USER_CARD, cardOut.message.type)
+        assertEquals(DEVICE_USER, cardOut.message.card?.userId)
+    }
+
+    // ================================================================
+    // E10: 真实消息撤回与删除
+    // ================================================================
+    @Test
+    fun e10_message_recall_and_delete(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
+
+        // 发送第一条并撤回
+        val msg1 = EmKit.run(
+            Ops.messageSend,
+            MessageSendInput(newLocalTextMessage(BOT_USER, text = "e10-recall-${UUID.randomUUID()}"))
+        ).message
+        assertTrue(DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).any { it.messageId == msg1.messageId })
+
+        EmKit.run(Ops.messageRecall, MessageRecallInput(msg1.messageId))
+        assertFalse(
+            "撤回后消息应从 DataLayer 移除",
+            DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).any { it.messageId == msg1.messageId }
+        )
+
+        // 发送第二条并本地删除
+        val msg2 = EmKit.run(
+            Ops.messageSend,
+            MessageSendInput(newLocalTextMessage(BOT_USER, text = "e10-delete-${UUID.randomUUID()}"))
+        ).message
+        assertTrue(DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).any { it.messageId == msg2.messageId })
+
+        EmKit.run(Ops.messageDelete, MessageDeleteInput(msg2.messageId))
+        assertFalse(
+            "删除后消息应从 DataLayer 移除",
+            DataLayer.getWindow(ConversationType.SINGLE, BOT_USER).any { it.messageId == msg2.messageId }
+        )
+    }
+
+    // ================================================================
+    // E11: 真实会话置顶与取消置顶
+    // ================================================================
+    @Test
+    fun e11_conversation_pin_and_unpin(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
+
+        // 先确保与 emkit_bot 存在会话
+        EmKit.run(Ops.conversationLoadList, ConversationLoadListInput())
+
+        // 置顶
+        EmKit.run(Ops.conversationSetPinned, ConversationSetPinnedInput(BOT_USER, ConversationType.SINGLE, pinned = true))
+        val pinnedConv = DataLayer.conversations.value.find { it.conversationId == BOT_USER }
+        assertNotNull(pinnedConv)
+        assertTrue("置顶后 DataLayer isPinned 应为 true", pinnedConv!!.isPinned)
+
+        // 取消置顶
+        EmKit.run(Ops.conversationSetPinned, ConversationSetPinnedInput(BOT_USER, ConversationType.SINGLE, pinned = false))
+        val unpinnedConv = DataLayer.conversations.value.find { it.conversationId == BOT_USER }
+        assertNotNull(unpinnedConv)
+        assertFalse("取消置顶后 DataLayer isPinned 应为 false", unpinnedConv!!.isPinned)
+    }
+
+    // ================================================================
+    // E12: 真实好友申请与联系人列表加载
+    // ================================================================
+    @Test
+    fun e12_contact_send_request_and_load_list(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
+
+        // 向 emkit_bot 发送好友申请（若已是好友服务端也会正常返回成功或幂等）
+        EmKit.run(Ops.contactSendRequest, ContactSendRequestInput(userId = BOT_USER, reason = "E2E 好友测试"))
+
+        // 加载联系人列表不报错
+        val listOut = EmKit.run(Ops.contactLoadList, Unit)
+        assertNotNull("联系人列表结果不应为空", listOut.items)
+    }
+
+    // ================================================================
+    // E13: 真实建群、拉群信息/成员、发群消息并解散测试群
+    // ================================================================
+    @Test
+    fun e13_group_create_fetch_send_message_and_destroy(): Unit = runBlocking {
+        setupKit()
+        EmKitSdk.login(DEVICE_USER)
+        Thread.sleep(500)
+
+        val groupName = "EmKitE2E-${UUID.randomUUID().toString().take(6)}"
+        val createOut = EmKit.run(
+            Ops.groupCreate,
+            GroupCreateInput(
+                name = groupName,
+                description = "Android 一期 E2E 测试群",
+                memberIds = listOf(BOT_USER),
+                allowMemberInvite = true
+            )
+        )
+        val groupId = createOut.groupId
+        assertTrue("创建群组应返回有效 groupId", groupId.isNotEmpty())
+
+        try {
+            // 拉取群详情
+            val infoOut = EmKit.run(Ops.groupFetchInfo, GroupFetchInfoInput(groupId))
+            assertEquals(groupName, infoOut.group.name)
+
+            // 拉取群成员
+            val membersOut = EmKit.run(Ops.groupLoadMembers, GroupLoadMembersInput(groupId))
+            assertTrue("群成员中应包含群主", membersOut.items.any { it.userId == DEVICE_USER })
+
+            // 发送群消息
+            val groupText = "e13-group-${UUID.randomUUID()}"
+            val msgOut = EmKit.run(
+                Ops.messageSend,
+                MessageSendInput(newLocalTextMessage(groupId, ConversationType.GROUP, groupText))
+            )
+            assertEquals(MessageStatus.SENT, msgOut.message.status)
+            assertEquals(ConversationType.GROUP, msgOut.message.conversationType)
+            assertEquals(groupId, msgOut.message.conversationId)
+            assertTrue(
+                "群消息窗口应包含已发送消息",
+                DataLayer.getWindow(ConversationType.GROUP, groupId).any { it.messageId == msgOut.message.messageId }
+            )
+        } finally {
+            // 测试结束务必解散临时测试群，保持测试环境干净
+            EmKit.run(Ops.groupDestroy, GroupDestroyInput(groupId))
+            assertFalse("解散后群应从 DataLayer 移除", DataLayer.groups.value.any { it.groupId == groupId })
+        }
+    }
 }

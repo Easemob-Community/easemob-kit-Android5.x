@@ -38,12 +38,131 @@ enum class ConnectionState(val value: String) {
     DISCONNECTED("disconnected");
 }
 
+/** 消息类型，取值与 messageTypes 一致 */
+enum class MessageType(val value: String) {
+    TEXT("text"),
+    IMAGE("image"),
+    VOICE("voice"),
+    VIDEO("video"),
+    FILE("file"),
+    LOCATION("location"),
+    USER_CARD("userCard");
+}
+
+/** 消息状态 */
+enum class MessageStatus(val value: String) {
+    SENDING("sending"),
+    SENT("sent"),
+    FAILED("failed"),
+    RECEIVED("received");
+}
+
+/** 消息方向 */
+enum class MessageDirection(val value: String) {
+    SEND("send"),
+    RECEIVE("receive");
+}
+
+/** 群成员角色 */
+enum class GroupMemberRole(val value: String) {
+    OWNER("owner"),
+    ADMIN("admin"),
+    MEMBER("member");
+}
+
+/** 好友申请状态 */
+enum class ContactRequestStatus(val value: String) {
+    PENDING("pending"),
+    ACCEPTED("accepted"),
+    DECLINED("declined");
+}
+
+/** 会话 */
+data class Conversation(
+    val conversationId: String,
+    val type: ConversationType,
+    val unreadCount: Int,
+    val lastMessage: Message? = null,
+    val lastMessageAt: Int,
+    val isPinned: Boolean,
+    val isMuted: Boolean,
+    val name: String? = null,
+    val avatarUrl: String? = null
+)
+
+/** 消息（主键 messageId；发送中为本地 id，确认后换成服务端 id，localId 保留为别名） */
+data class Message(
+    val messageId: String,
+    val localId: String,
+    val conversationId: String,
+    val conversationType: ConversationType,
+    val from: String,
+    val to: String,
+    val type: MessageType,
+    val text: String? = null,
+    val attachment: Attachment? = null,
+    val location: Location? = null,
+    val card: UserCard? = null,
+    val timestamp: Int,
+    val localTimestamp: Int,
+    val status: MessageStatus,
+    val direction: MessageDirection,
+    val ext: Map<String, String>
+)
+
+/** 用户资料（主键 userId） */
+data class User(
+    val userId: String,
+    val nickname: String? = null,
+    val avatarUrl: String? = null
+)
+
+/** 好友申请（主键 userId，同一人多次申请只保留最新一条） */
+data class ContactRequest(
+    val userId: String,
+    val nickname: String? = null,
+    val avatarUrl: String? = null,
+    val reason: String? = null,
+    val timestamp: Int,
+    val status: ContactRequestStatus
+)
+
+/** 群组（主键 groupId） */
+data class Group(
+    val groupId: String,
+    val name: String? = null,
+    val description: String? = null,
+    val announcement: String? = null,
+    val ownerId: String? = null,
+    val memberCount: Int
+)
+
+/** 群成员（主键 groupId + userId） */
+data class GroupMember(
+    val groupId: String,
+    val userId: String,
+    val role: GroupMemberRole
+)
+
 /** 位置，坐标使用 GCJ-02 */
 data class Location(
     val latitude: Double,
     val longitude: Double,
     val name: String? = null,
     val address: String? = null
+)
+
+/** 消息附件（图片、语音、视频、文件），按消息类型填写需要的字段 */
+data class Attachment(
+    val remoteUrl: String? = null,
+    val localPath: String? = null,
+    val thumbnailUrl: String? = null,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val sizeBytes: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Int? = null
 )
 
 /** 选择或录制得到的本地文件 */
@@ -85,6 +204,12 @@ data class ConversationDeleteInput(
     val conversationId: String,
     val type: ConversationType,
     val deleteMessages: Boolean
+)
+
+/** conversation.clearMessages 的输入 */
+data class ConversationClearMessagesInput(
+    val conversationId: String,
+    val type: ConversationType
 )
 
 /** conversation.markRead 的输入 */
@@ -245,7 +370,8 @@ data class GroupCreateOutput(
 data class GroupUpdateInfoInput(
     val groupId: String,
     val name: String? = null,
-    val description: String? = null
+    val description: String? = null,
+    val announcement: String? = null
 )
 
 /** group.loadMembers 的输入 */
@@ -270,6 +396,13 @@ data class GroupAddMembersInput(
 data class GroupRemoveMembersInput(
     val groupId: String,
     val userIds: List<String>
+)
+
+/** group.setAdmin 的输入 */
+data class GroupSetAdminInput(
+    val groupId: String,
+    val userId: String,
+    val admin: Boolean
 )
 
 /** group.leave 的输入 */
@@ -383,10 +516,11 @@ data class ContactAddFlowInput(
     val userId: String
 )
 
-/** contact.addFlow 的会话数据（ctx.data） */
+/** contact.addFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class ContactAddFlowData(
     val userId: String,
-    val reason: String? = null
+    val reason: String? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** contact.removeFlow 的输入 */
@@ -394,9 +528,10 @@ data class ContactRemoveFlowInput(
     val userId: String
 )
 
-/** contact.removeFlow 的会话数据（ctx.data） */
+/** contact.removeFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class ContactRemoveFlowData(
-    val userId: String
+    val userId: String,
+    val extra: Map<String, String>? = null
 )
 
 /** conversation.deleteFlow 的输入 */
@@ -405,19 +540,21 @@ data class ConversationDeleteFlowInput(
     val type: ConversationType
 )
 
-/** conversation.deleteFlow 的会话数据（ctx.data） */
+/** conversation.deleteFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class ConversationDeleteFlowData(
     val conversationId: String,
-    val type: ConversationType
+    val type: ConversationType,
+    val extra: Map<String, String>? = null
 )
 
-/** group.createFlow 的会话数据（ctx.data） */
+/** group.createFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupCreateFlowData(
     val memberIds: List<String>,
     val name: String? = null,
     val description: String? = null,
     val allowMemberInvite: Boolean,
-    val groupId: String? = null
+    val groupId: String? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** group.createFlow 的输出 */
@@ -430,10 +567,11 @@ data class GroupInviteFlowInput(
     val groupId: String
 )
 
-/** group.inviteFlow 的会话数据（ctx.data） */
+/** group.inviteFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupInviteFlowData(
     val groupId: String,
-    val userIds: List<String>
+    val userIds: List<String>,
+    val extra: Map<String, String>? = null
 )
 
 /** group.kickFlow 的输入 */
@@ -441,10 +579,11 @@ data class GroupKickFlowInput(
     val groupId: String
 )
 
-/** group.kickFlow 的会话数据（ctx.data） */
+/** group.kickFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupKickFlowData(
     val groupId: String,
-    val userIds: List<String>
+    val userIds: List<String>,
+    val extra: Map<String, String>? = null
 )
 
 /** group.leaveFlow 的输入 */
@@ -452,9 +591,10 @@ data class GroupLeaveFlowInput(
     val groupId: String
 )
 
-/** group.leaveFlow 的会话数据（ctx.data） */
+/** group.leaveFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupLeaveFlowData(
-    val groupId: String
+    val groupId: String,
+    val extra: Map<String, String>? = null
 )
 
 /** group.destroyFlow 的输入 */
@@ -462,9 +602,10 @@ data class GroupDestroyFlowInput(
     val groupId: String
 )
 
-/** group.destroyFlow 的会话数据（ctx.data） */
+/** group.destroyFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupDestroyFlowData(
-    val groupId: String
+    val groupId: String,
+    val extra: Map<String, String>? = null
 )
 
 /** group.transferFlow 的输入 */
@@ -472,10 +613,11 @@ data class GroupTransferFlowInput(
     val groupId: String
 )
 
-/** group.transferFlow 的会话数据（ctx.data） */
+/** group.transferFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class GroupTransferFlowData(
     val groupId: String,
-    val newOwnerId: String? = null
+    val newOwnerId: String? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendImageFlow 的输入 */
@@ -484,11 +626,12 @@ data class MessageSendImageFlowInput(
     val type: ConversationType
 )
 
-/** message.sendImageFlow 的会话数据（ctx.data） */
+/** message.sendImageFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendImageFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val files: List<MediaFile>
+    val files: List<MediaFile>,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendVideoFlow 的输入 */
@@ -497,11 +640,12 @@ data class MessageSendVideoFlowInput(
     val type: ConversationType
 )
 
-/** message.sendVideoFlow 的会话数据（ctx.data） */
+/** message.sendVideoFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendVideoFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val file: MediaFile? = null
+    val file: MediaFile? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendCaptureFlow 的输入 */
@@ -510,11 +654,12 @@ data class MessageSendCaptureFlowInput(
     val type: ConversationType
 )
 
-/** message.sendCaptureFlow 的会话数据（ctx.data） */
+/** message.sendCaptureFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendCaptureFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val file: MediaFile? = null
+    val file: MediaFile? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendFileFlow 的输入 */
@@ -523,11 +668,12 @@ data class MessageSendFileFlowInput(
     val type: ConversationType
 )
 
-/** message.sendFileFlow 的会话数据（ctx.data） */
+/** message.sendFileFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendFileFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val file: MediaFile? = null
+    val file: MediaFile? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendLocationFlow 的输入 */
@@ -536,11 +682,12 @@ data class MessageSendLocationFlowInput(
     val type: ConversationType
 )
 
-/** message.sendLocationFlow 的会话数据（ctx.data） */
+/** message.sendLocationFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendLocationFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val location: Location? = null
+    val location: Location? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendCardFlow 的输入 */
@@ -549,11 +696,12 @@ data class MessageSendCardFlowInput(
     val type: ConversationType
 )
 
-/** message.sendCardFlow 的会话数据（ctx.data） */
+/** message.sendCardFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendCardFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val userId: String? = null
+    val userId: String? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.sendVoiceFlow 的输入 */
@@ -562,11 +710,12 @@ data class MessageSendVoiceFlowInput(
     val type: ConversationType
 )
 
-/** message.sendVoiceFlow 的会话数据（ctx.data） */
+/** message.sendVoiceFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageSendVoiceFlowData(
     val conversationId: String,
     val type: ConversationType,
-    val file: MediaFile? = null
+    val file: MediaFile? = null,
+    val extra: Map<String, String>? = null
 )
 
 /** message.recallFlow 的输入 */
@@ -574,9 +723,10 @@ data class MessageRecallFlowInput(
     val messageId: String
 )
 
-/** message.recallFlow 的会话数据（ctx.data） */
+/** message.recallFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
 data class MessageRecallFlowData(
-    val messageId: String
+    val messageId: String,
+    val extra: Map<String, String>? = null
 )
 
 /** conversation.tap 的载荷 */
@@ -603,6 +753,18 @@ data class ContactRequestTapPayload(
 
 /** groupMember.tap 的载荷 */
 data class GroupMemberTapPayload(
+    val groupId: String,
+    val userId: String
+)
+
+/** groupMember.longPress 的载荷 */
+data class GroupMemberLongPressPayload(
+    val groupId: String,
+    val userId: String
+)
+
+/** groupMember.viewProfile 的载荷 */
+data class GroupMemberViewProfilePayload(
     val groupId: String,
     val userId: String
 )
@@ -649,6 +811,11 @@ data class ComposerPlusActionPayload(
     val actionId: String,
     val conversationId: String,
     val type: ConversationType
+)
+
+/** newChat.contactTap 的载荷 */
+data class NewChatContactTapPayload(
+    val userId: String
 )
 
 /** flow.completed 的载荷 */
@@ -713,6 +880,7 @@ object Ops {
     val authLogout = Op<Unit, Unit>("auth.logout")
     val conversationLoadList = Op<ConversationLoadListInput, ConversationLoadListOutput>("conversation.loadList")
     val conversationDelete = Op<ConversationDeleteInput, Unit>("conversation.delete")
+    val conversationClearMessages = Op<ConversationClearMessagesInput, Unit>("conversation.clearMessages")
     val conversationMarkRead = Op<ConversationMarkReadInput, Unit>("conversation.markRead")
     val conversationSetPinned = Op<ConversationSetPinnedInput, Unit>("conversation.setPinned")
     val conversationSetMuted = Op<ConversationSetMutedInput, Unit>("conversation.setMuted")
@@ -737,6 +905,7 @@ object Ops {
     val groupLoadMembers = Op<GroupLoadMembersInput, GroupLoadMembersOutput>("group.loadMembers")
     val groupAddMembers = Op<GroupAddMembersInput, Unit>("group.addMembers")
     val groupRemoveMembers = Op<GroupRemoveMembersInput, Unit>("group.removeMembers")
+    val groupSetAdmin = Op<GroupSetAdminInput, Unit>("group.setAdmin")
     val groupLeave = Op<GroupLeaveInput, Unit>("group.leave")
     val groupDestroy = Op<GroupDestroyInput, Unit>("group.destroy")
     val groupTransferOwner = Op<GroupTransferOwnerInput, Unit>("group.transferOwner")
@@ -775,6 +944,8 @@ object Intents {
     val contactTap = Intent<ContactTapPayload>("contact.tap")
     val contactRequestTap = Intent<ContactRequestTapPayload>("contactRequest.tap")
     val groupMemberTap = Intent<GroupMemberTapPayload>("groupMember.tap")
+    val groupMemberLongPress = Intent<GroupMemberLongPressPayload>("groupMember.longPress")
+    val groupMemberViewProfile = Intent<GroupMemberViewProfilePayload>("groupMember.viewProfile")
     val messageAvatarTap = Intent<MessageAvatarTapPayload>("message.avatarTap")
     val messageTap = Intent<MessageTapPayload>("message.tap")
     val messageLongPress = Intent<MessageLongPressPayload>("message.longPress")
@@ -784,7 +955,12 @@ object Intents {
     val groupDetailMembersTap = Intent<GroupDetailMembersTapPayload>("groupDetail.membersTap")
     val composerPlusAction = Intent<ComposerPlusActionPayload>("composer.plusAction")
     val contactsAddTap = Intent<Unit>("contacts.addTap")
+    val contactListRequestsTap = Intent<Unit>("contactList.requestsTap")
+    val contactListGroupsTap = Intent<Unit>("contactList.groupsTap")
     val conversationsCreateGroupTap = Intent<Unit>("conversations.createGroupTap")
+    val conversationsNewChatTap = Intent<Unit>("conversations.newChatTap")
+    val newChatContactTap = Intent<NewChatContactTapPayload>("newChat.contactTap")
+    val newChatCreateGroupTap = Intent<Unit>("newChat.createGroupTap")
 }
 
 object PageIds {
@@ -792,6 +968,8 @@ object PageIds {
     const val CONVERSATION_LIST = "conversationList"
     /** 聊天页（单聊、群聊） */
     const val CHAT = "chat"
+    /** 发起聊天：选择联系人或搜索用户 ID，可新建群聊 */
+    const val NEW_CHAT = "newChat"
     /** 通讯录 */
     const val CONTACT_LIST = "contactList"
     /** 好友申请列表 */
@@ -865,6 +1043,8 @@ object FeatureIds {
     const val CALL_AUDIO = "call.audio"
     /** 视频通话 */
     const val CALL_VIDEO = "call.video"
+    /** 语音转文字 */
+    const val MESSAGE_VOICE_TO_TEXT = "message.voiceToText"
 }
 
 object SlotIds {
@@ -899,6 +1079,8 @@ object ActionListIds {
     const val USER_PROFILE_ACTIONS = "userProfile.actions"
     /** 群详情页操作 */
     const val GROUP_DETAIL_ACTIONS = "groupDetail.actions"
+    /** 群成员操作面板 */
+    const val GROUP_MEMBER_ACTIONS = "groupMember.actions"
 }
 
 object MessageTypeIds {
@@ -929,6 +1111,31 @@ object BuiltinPluginIds {
     const val MEDIA = "builtin.media"
     /** 录音、发送、语音气泡和播放 */
     const val VOICE = "builtin.voice"
+}
+
+object FlowNames {
+    /** 填写申请附言后发送 */
+    const val CONTACT_ADD_FLOW = "contact.addFlow"
+    const val CONTACT_REMOVE_FLOW = "contact.removeFlow"
+    const val CONVERSATION_DELETE_FLOW = "conversation.deleteFlow"
+    /** create 调用 group.create；openChat 打开新群的聊天页 */
+    const val GROUP_CREATE_FLOW = "group.createFlow"
+    /** 候选为联系人，排除已在群内的成员 */
+    const val GROUP_INVITE_FLOW = "group.inviteFlow"
+    /** 候选为群成员 */
+    const val GROUP_KICK_FLOW = "group.kickFlow"
+    const val GROUP_LEAVE_FLOW = "group.leaveFlow"
+    const val GROUP_DESTROY_FLOW = "group.destroyFlow"
+    const val GROUP_TRANSFER_FLOW = "group.transferFlow"
+    const val MESSAGE_SEND_IMAGE_FLOW = "message.sendImageFlow"
+    const val MESSAGE_SEND_VIDEO_FLOW = "message.sendVideoFlow"
+    /** 拍照或录像后发送 */
+    const val MESSAGE_SEND_CAPTURE_FLOW = "message.sendCaptureFlow"
+    const val MESSAGE_SEND_FILE_FLOW = "message.sendFileFlow"
+    const val MESSAGE_SEND_LOCATION_FLOW = "message.sendLocationFlow"
+    const val MESSAGE_SEND_CARD_FLOW = "message.sendCardFlow"
+    const val MESSAGE_SEND_VOICE_FLOW = "message.sendVoiceFlow"
+    const val MESSAGE_RECALL_FLOW = "message.recallFlow"
 }
 
 object ContactAddFlowSteps {
@@ -1061,6 +1268,8 @@ object MessageLongPressActions {
     const val REACTION = "reaction"
     /** 翻译 */
     const val TRANSLATE = "translate"
+    /** 转文字 */
+    const val VOICE_TO_TEXT = "voiceToText"
     /** 置顶 */
     const val PIN = "pin"
     /** 编辑 */
@@ -1078,6 +1287,8 @@ object ConversationLongPressActions {
     const val MUTE = "mute"
     /** 标为已读 */
     const val MARK_READ = "markRead"
+    /** 清空聊天记录 */
+    const val CLEAR_MESSAGES = "clearMessages"
     /** 删除 */
     const val DELETE = "delete"
 }
@@ -1120,4 +1331,96 @@ object GroupDetailActionsActions {
     const val LEAVE = "leave"
     /** 解散群聊 */
     const val DESTROY = "destroy"
+}
+
+object GroupMemberActionsActions {
+    /** 发消息 */
+    const val SEND_MESSAGE = "sendMessage"
+    /** 查看资料 */
+    const val VIEW_PROFILE = "viewProfile"
+    /** 设为管理员 */
+    const val SET_ADMIN = "setAdmin"
+    /** 移出群聊 */
+    const val REMOVE = "remove"
+}
+
+/** 流程的一个步骤：id、类型（op / page / nav）和目标名字 */
+data class FlowStepSpec(val id: String, val kind: String, val target: String)
+
+object FlowStepSpecs {
+    val contactAddFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("compose", "page", "requestCompose"),
+        FlowStepSpec("send", "op", "contact.sendRequest"),
+    )
+    val contactRemoveFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("remove", "op", "contact.remove"),
+    )
+    val conversationDeleteFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("delete", "op", "conversation.delete"),
+    )
+    val groupCreateFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectMembers", "op", "members.select"),
+        FlowStepSpec("fillInfo", "page", "groupInfoForm"),
+        FlowStepSpec("create", "op", "group.create"),
+        FlowStepSpec("openChat", "nav", "chat"),
+    )
+    val groupInviteFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectMembers", "op", "members.select"),
+        FlowStepSpec("add", "op", "group.addMembers"),
+    )
+    val groupKickFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectMembers", "op", "members.select"),
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("remove", "op", "group.removeMembers"),
+    )
+    val groupLeaveFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("leave", "op", "group.leave"),
+        FlowStepSpec("exitToList", "nav", "conversationList"),
+    )
+    val groupDestroyFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("destroy", "op", "group.destroy"),
+        FlowStepSpec("exitToList", "nav", "conversationList"),
+    )
+    val groupTransferFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectMember", "op", "members.select"),
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("transfer", "op", "group.transferOwner"),
+    )
+    val messageSendImageFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("pick", "op", "media.pickImage"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendVideoFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("pick", "op", "media.pickVideo"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendCaptureFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("capture", "op", "media.capture"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendFileFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("pick", "op", "file.pick"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendLocationFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("pick", "op", "location.pick"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendCardFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("pick", "op", "contact.pick"),
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageSendVoiceFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("record", "op", "voice.record"),
+        FlowStepSpec("send", "op", "message.send"),
+    )
+    val messageRecallFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("confirm", "op", "dialog.confirm"),
+        FlowStepSpec("recall", "op", "message.recall"),
+    )
 }

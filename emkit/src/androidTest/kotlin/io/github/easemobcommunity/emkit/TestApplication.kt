@@ -26,7 +26,7 @@ class TestApplication : Application() {
 
     companion object {
         private const val TAG = "TestApplication"
-        const val SERVER_BASE = "http://10.0.2.2:3917"
+        const val SERVER_BASE = "http://10.0.2.2:3000"
         const val BOT_BASE = "http://10.0.2.2:3918"
         private const val DEVICE_USER = "emkit_android_a"
         private const val PASS = "emkit-e2e-pass"

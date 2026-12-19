@@ -2,63 +2,146 @@ package io.github.easemobcommunity.emkit.sdk
 
 import com.hyphenate.EMCallBack
 import com.hyphenate.EMConnectionListener
+import com.hyphenate.EMContactListener
 import com.hyphenate.EMConversationListener
+import com.hyphenate.EMGroupChangeListener
 import com.hyphenate.EMMessageListener
-import com.hyphenate.EMValueCallBack
 import com.hyphenate.chat.EMClient
+import com.hyphenate.chat.EMContact
 import com.hyphenate.chat.EMConversation
 import com.hyphenate.chat.EMCursorResult
-import com.hyphenate.chat.EMFetchMessageOption
+import com.hyphenate.chat.EMCustomMessageBody
+import com.hyphenate.chat.EMGroup
+import com.hyphenate.chat.EMGroupConfigs
+import com.hyphenate.chat.EMLocationMessageBody
 import com.hyphenate.chat.EMMessage
+import com.hyphenate.chat.EMMucSharedFile
+import com.hyphenate.chat.EMOptions
+import com.hyphenate.chat.EMPushManager
+import com.hyphenate.chat.EMRecallMessageInfo
+import com.hyphenate.chat.EMSilentModeParam
 import io.github.easemobcommunity.emkit.catalog.AuthLoginInput
-import io.github.easemobcommunity.emkit.catalog.Conversation
+import io.github.easemobcommunity.emkit.catalog.ConnectionChangedPayload
+import io.github.easemobcommunity.emkit.catalog.ConnectionState
+import io.github.easemobcommunity.emkit.catalog.ContactAcceptRequestInput
+import io.github.easemobcommunity.emkit.catalog.ContactDeclineRequestInput
+import io.github.easemobcommunity.emkit.catalog.ContactLoadListOutput
+import io.github.easemobcommunity.emkit.catalog.ContactLoadRequestsOutput
+import io.github.easemobcommunity.emkit.catalog.ContactRemoveInput
+import io.github.easemobcommunity.emkit.catalog.ContactRequest
+import io.github.easemobcommunity.emkit.catalog.ContactRequestStatus
+import io.github.easemobcommunity.emkit.catalog.ContactSearchUserInput
+import io.github.easemobcommunity.emkit.catalog.ContactSearchUserOutput
+import io.github.easemobcommunity.emkit.catalog.ContactSendRequestInput
+import io.github.easemobcommunity.emkit.catalog.ConversationClearMessagesInput
+import io.github.easemobcommunity.emkit.catalog.ConversationDeleteInput
 import io.github.easemobcommunity.emkit.catalog.ConversationLoadListInput
 import io.github.easemobcommunity.emkit.catalog.ConversationLoadListOutput
 import io.github.easemobcommunity.emkit.catalog.ConversationMarkReadInput
+import io.github.easemobcommunity.emkit.catalog.ConversationSetMutedInput
 import io.github.easemobcommunity.emkit.catalog.ConversationSetPinnedInput
-import io.github.easemobcommunity.emkit.catalog.ConnectionState
+import io.github.easemobcommunity.emkit.catalog.ConversationType
+import io.github.easemobcommunity.emkit.catalog.EventNames
+import io.github.easemobcommunity.emkit.catalog.Group
+import io.github.easemobcommunity.emkit.catalog.GroupAddMembersInput
+import io.github.easemobcommunity.emkit.catalog.GroupCreateInput
+import io.github.easemobcommunity.emkit.catalog.GroupCreateOutput
+import io.github.easemobcommunity.emkit.catalog.GroupDestroyInput
+import io.github.easemobcommunity.emkit.catalog.GroupFetchInfoInput
+import io.github.easemobcommunity.emkit.catalog.GroupFetchInfoOutput
+import io.github.easemobcommunity.emkit.catalog.GroupLeaveInput
+import io.github.easemobcommunity.emkit.catalog.GroupLoadJoinedInput
+import io.github.easemobcommunity.emkit.catalog.GroupLoadJoinedOutput
+import io.github.easemobcommunity.emkit.catalog.GroupLoadMembersInput
+import io.github.easemobcommunity.emkit.catalog.GroupLoadMembersOutput
+import io.github.easemobcommunity.emkit.catalog.GroupMember
+import io.github.easemobcommunity.emkit.catalog.GroupMemberRole
+import io.github.easemobcommunity.emkit.catalog.GroupRemoveMembersInput
+import io.github.easemobcommunity.emkit.catalog.GroupSetAdminInput
+import io.github.easemobcommunity.emkit.catalog.GroupTransferOwnerInput
+import io.github.easemobcommunity.emkit.catalog.GroupUpdateInfoInput
 import io.github.easemobcommunity.emkit.catalog.Message
+import io.github.easemobcommunity.emkit.catalog.MessageDeleteInput
+import io.github.easemobcommunity.emkit.catalog.MessageDirection
+import io.github.easemobcommunity.emkit.catalog.MessageDownloadAttachmentInput
+import io.github.easemobcommunity.emkit.catalog.MessageDownloadAttachmentOutput
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryInput
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryOutput
+import io.github.easemobcommunity.emkit.catalog.MessageRecallInput
+import io.github.easemobcommunity.emkit.catalog.MessageResendInput
+import io.github.easemobcommunity.emkit.catalog.MessageResendOutput
 import io.github.easemobcommunity.emkit.catalog.MessageSendInput
 import io.github.easemobcommunity.emkit.catalog.MessageSendOutput
+import io.github.easemobcommunity.emkit.catalog.MessageSendReadAckInput
 import io.github.easemobcommunity.emkit.catalog.MessageStatus
+import io.github.easemobcommunity.emkit.catalog.MessageType
+import io.github.easemobcommunity.emkit.catalog.MessageTypeIds
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.User
 import io.github.easemobcommunity.emkit.core.EmKit
-import io.github.easemobcommunity.emkit.core.Op
+import io.github.easemobcommunity.emkit.core.EmKitPlugin
 import io.github.easemobcommunity.emkit.core.OpContext
+import io.github.easemobcommunity.emkit.plugin.BuiltinPlugins
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
-/** Configuration for kit setup. */
+/**
+ * UIKit 初始化配置（在 setup 时一次性集中注入）。
+ */
 data class KitConfig(
-    /** Called by kit's auth.login to fetch a token for a given userId. */
+    /** 获取指定用户登录/续期 Token 的回调（由宿主对接 AppServer） */
     val tokenProvider: suspend (userId: String) -> String,
-    /** Optional: extra options (e.g. override default SDK options) */
+    /** 可选：宿主异步批量提供用户资料（昵称、头像等） */
+    val userProvider: (suspend (userIds: List<String>) -> List<User>)? = null,
+    /** 可选：宿主显式注入的插件列表（加载在内置插件之后、宿主配置之前） */
+    val plugins: List<EmKitPlugin> = emptyList(),
+    /** 可选：扩展参数 */
     val extras: Map<String, Any?> = emptyMap()
 )
 
 /**
- * Kit SDK integration facade.
- * Call EmKitSdk.setup(client, config) once; then EmKitSdk.login(userId).
+ * 环信 Android SDK 5.x 接入层门面。
+ *
+ * 使用方式：
+ * 1. 宿主先调用 `EMClient.getInstance().init(context, options)` 初始化环信 SDK；
+ * 2. 调用 `EmKitSdk.setup(EMClient.getInstance(), config)` 注册数据层 Op、插件与 SDK 监听；
+ * 3. 调用 `EmKitSdk.login(userId)` 登录，或由宿主自行登录（kit 通过连接事件自动同步）。
  */
 object EmKitSdk {
 
-    @Volatile private var client: EMClient? = null
-    @Volatile private var config: KitConfig? = null
+    @Volatile
+    private var client: EMClient? = null
 
-    // Connection event listeners registered by host/tests
+    @Volatile
+    private var config: KitConfig? = null
+
+    // 内部协程作用域，用于 SDK 回调中的异步续期与接收后中间件处理
+    private val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // 宿主订阅的连接状态监听（登出时不清空）
     private val connectionListeners = mutableListOf<(ConnectionState) -> Unit>()
 
     private var sdkConnectionListener: EMConnectionListener? = null
     private var sdkMessageListener: EMMessageListener? = null
     private var sdkConversationListener: EMConversationListener? = null
+    private var sdkContactListener: EMContactListener? = null
+    private var sdkGroupListener: EMGroupChangeListener? = null
+
+    /** 获取当前已绑定的 EMClient（未 setup 时返回 null） */
+    fun currentClient(): EMClient? = client
+
+    /** 获取当前登录用户 ID */
+    fun currentUserId(): String = client?.currentUser ?: ""
 
     /**
-     * Subscribe to connection.changed events.
-     * Returns a cancel function.
+     * 订阅连接状态变化事件（connection.changed）。
+     * 返回取消订阅函数。
      */
     fun onConnectionChanged(listener: (ConnectionState) -> Unit): () -> Unit {
         connectionListeners.add(listener)
@@ -66,27 +149,88 @@ object EmKitSdk {
     }
 
     /**
-     * Attach to an already-initialized EMClient and register ops.
-     * The host (or test) must have already called EMClient.getInstance().init(context, options).
+     * 接入已初始化的 EMClient，完成数据层 Op 注册、内置与宿主插件安装及 SDK 事件挂载。
      */
     fun setup(emClient: EMClient, cfg: KitConfig) {
         client = emClient
         config = cfg
 
-        // Attach SDK listeners
-        attachSdkListeners(emClient)
+        // 1. 挂载 SDK 监听器
+        attachSdkListeners(emClient, cfg)
 
-        // Register ops
+        // 2. 注册全量一期数据层 Op
+        registerAuthOps(emClient, cfg)
+        registerConversationOps(emClient)
+        registerMessageOps(emClient)
+        registerContactOps(emClient)
+        registerGroupOps(emClient)
+
+        // 3. 安装内置插件与宿主插件（严格按 内置 → 宿主插件 顺序，自动执行依赖与冲突检查）
+        EmKit.installPlugins(
+            builtinPlugins = BuiltinPlugins.all(),
+            hostPlugins = cfg.plugins
+        )
+    }
+
+    /** 便捷登录入口（底层执行 Ops.authLogin，可被宿主 intercept / override） */
+    suspend fun login(userId: String) {
+        EmKit.run(Ops.authLogin, AuthLoginInput(userId))
+    }
+
+    /** 便捷登出入口（底层执行 Ops.authLogout） */
+    suspend fun logout() {
+        EmKit.run(Ops.authLogout, Unit)
+    }
+
+    /** 异步向宿主拉取并缓存一批用户资料 */
+    suspend fun fetchUsers(userIds: List<String>) {
+        val provider = config?.userProvider ?: return
+        val missing = userIds.distinct().filter { it.isNotEmpty() && DataLayer.getUser(it) == null }
+        if (missing.isEmpty()) return
+        val users = provider(missing)
+        DataLayer.upsertUsers(users)
+    }
+
+    /** 彻底拆除 SDK 绑定与内存数据（主要用于测试清理） */
+    fun teardown() {
+        client?.let { c ->
+            sdkConnectionListener?.let { c.removeConnectionListener(it) }
+            sdkMessageListener?.let { c.chatManager()?.removeMessageListener(it) }
+            sdkConversationListener?.let { c.chatManager()?.removeConversationListener(it) }
+            sdkContactListener?.let { c.contactManager()?.removeContactListener(it) }
+            sdkGroupListener?.let { c.groupManager()?.removeGroupChangeListener(it) }
+        }
+        client = null
+        config = null
+        DataLayer.reset()
+        EmKit.reset()
+        connectionListeners.clear()
+    }
+
+    // ======================== 认证 Op ========================
+
+    private fun registerAuthOps(emClient: EMClient, cfg: KitConfig) {
         EmKit.register(Ops.authLogin) { input: AuthLoginInput, _: OpContext ->
+            // 切换用户时先清空上一个用户的内存数据
+            val prevUser = emClient.currentUser
+            if (prevUser != null && prevUser.isNotEmpty() && prevUser != input.userId) {
+                DataLayer.reset()
+            }
             val token = cfg.tokenProvider(input.userId)
             awaitCallback { cb -> emClient.loginWithToken(input.userId, token, cb) }
+            EmKit.notifyPluginLogin(input.userId)
         }
 
         EmKit.register(Ops.authLogout) { _: Unit, _: OpContext ->
             awaitCallback { cb -> emClient.logout(false, cb) }
             DataLayer.reset()
+            EmKit.notifyPluginLogout()
         }
+    }
 
+    // ======================== 会话 Op ========================
+
+    private fun registerConversationOps(emClient: EMClient) {
         EmKit.register(Ops.conversationLoadList) { input: ConversationLoadListInput, _: OpContext ->
             val result: EMCursorResult<EMConversation> = awaitValueCallback { cb ->
                 emClient.chatManager().asyncGetConversationsFromDB(
@@ -97,7 +241,24 @@ object EmKitSdk {
             }
             val items = result.data?.map { it.toKitConversation() } ?: emptyList()
             DataLayer.upsertConversationList(items)
-            ConversationLoadListOutput(items = items, nextCursor = result.cursor?.takeIf { it.isNotEmpty() })
+            ConversationLoadListOutput(
+                items = items,
+                nextCursor = result.cursor?.takeIf { it.isNotEmpty() }
+            )
+        }
+
+        EmKit.register(Ops.conversationDelete) { input: ConversationDeleteInput, _: OpContext ->
+            emClient.chatManager().deleteConversation(input.conversationId, input.deleteMessages)
+            DataLayer.removeConversation(input.type, input.conversationId)
+            if (input.deleteMessages) {
+                DataLayer.clearMessageWindow(input.type, input.conversationId)
+            }
+        }
+
+        EmKit.register(Ops.conversationClearMessages) { input: ConversationClearMessagesInput, _: OpContext ->
+            val conv = emClient.chatManager().getConversation(input.conversationId, input.type.toSdkType(), false)
+            conv?.clearAllMessages()
+            DataLayer.clearMessageWindow(input.type, input.conversationId)
         }
 
         EmKit.register(Ops.conversationMarkRead) { input: ConversationMarkReadInput, _: OpContext ->
@@ -109,75 +270,79 @@ object EmKitSdk {
             DataLayer.updateConversationUnread(input.type, input.conversationId, 0)
         }
 
+        EmKit.register(Ops.conversationSetPinned) { input: ConversationSetPinnedInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.chatManager().asyncPinConversation(input.conversationId, input.pinned, cb)
+            }
+            DataLayer.updateConversationPinned(input.type, input.conversationId, input.pinned)
+        }
+
+        EmKit.register(Ops.conversationSetMuted) { input: ConversationSetMutedInput, _: OpContext ->
+            val remindType = if (input.muted) {
+                EMPushManager.EMPushRemindType.NONE
+            } else {
+                EMPushManager.EMPushRemindType.ALL
+            }
+            val param = EMSilentModeParam(EMSilentModeParam.EMSilentModeParamType.REMIND_TYPE)
+                .setRemindType(remindType)
+            awaitValueCallback { cb ->
+                emClient.pushManager().setSilentModeForConversation(
+                    input.conversationId,
+                    input.type.toSdkType(),
+                    param,
+                    cb
+                )
+            }
+            DataLayer.updateConversationMuted(input.type, input.conversationId, input.muted)
+        }
+    }
+
+    // ======================== 消息 Op ========================
+
+    private fun registerMessageOps(emClient: EMClient) {
         EmKit.register(Ops.messageSend) { input: MessageSendInput, _: OpContext ->
-            val msg = input.message
-            val localId = UUID.randomUUID().toString()
+            // 经过发送前中间件（返回 null 表示取消发送）
+            val msg = EmKit.runBeforeSend(input.message)
+                ?: throw IllegalStateException("消息发送被 beforeSend 中间件取消")
 
-            // Build SDK message. Do NOT overwrite sdkMsg's msgId: the native layer
-            // tracks the pending send by the msgId it generated at create time and
-            // matches the server ACK against it. Calling setMsgId() here makes the
-            // ACK lookup fail ("can't find message on sdk, metaId: N") and the send
-            // callback times out with error 300.
-            val sdkMsg = EMMessage.createTextSendMessage(msg.text ?: "", msg.conversationId)
-            if (msg.conversationType == io.github.easemobcommunity.emkit.catalog.ConversationType.GROUP) {
-                sdkMsg.setChatType(EMMessage.ChatType.GroupChat)
-            }
+            val localId = msg.localId.ifEmpty { UUID.randomUUID().toString() }
+            val sdkMsg = buildSdkMessage(msg)
 
-            // Apply ext fields from input.message.ext
+            // 写入扩展字段
             for ((k, v) in msg.ext) {
-                when (v) {
-                    is String -> sdkMsg.setAttribute(k, v)
-                    is Boolean -> sdkMsg.setAttribute(k, v)
-                    is Int -> sdkMsg.setAttribute(k, v)
-                    is Long -> sdkMsg.setAttribute(k, v)
-                    is Double -> sdkMsg.setAttribute(k, v)
-                    is Float -> sdkMsg.setAttribute(k, v)
-                    else -> if (v != null) sdkMsg.setAttribute(k, v.toString())
-                }
+                sdkMsg.setAttribute(k, v)
             }
 
-            // Insert local sending message into data layer
-            val sendingMsg = Message(
+            // 先向数据层写入 SENDING 状态占位消息
+            val nowSec = nowEpochSeconds()
+            val sendingMsg = msg.copy(
                 messageId = localId,
                 localId = localId,
-                conversationId = msg.conversationId,
-                conversationType = msg.conversationType,
-                from = emClient.currentUser ?: "",
+                from = emClient.currentUser ?: msg.from,
                 to = msg.conversationId,
-                type = msg.type,
-                text = msg.text,
-                serverTimestamp = System.currentTimeMillis(),
-                localTimestamp = System.currentTimeMillis(),
+                timestamp = nowSec,
+                localTimestamp = nowSec,
                 status = MessageStatus.SENDING,
-                ext = msg.ext
+                direction = MessageDirection.SEND
             )
             DataLayer.upsertMessage(sendingMsg)
 
-            // Send via SDK; await status callback
+            // 调用 SDK 发送并等待服务端回执
             val finalServerMsg = suspendCoroutine<Message> { cont ->
                 sdkMsg.setMessageStatusCallback(object : EMCallBack {
                     override fun onSuccess() {
-                        // After send success, sdkMsg.getMsgId() = server id; local id was localId
-                        val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat)
-                            io.github.easemobcommunity.emkit.catalog.ConversationType.GROUP
-                        else io.github.easemobcommunity.emkit.catalog.ConversationType.SINGLE
-
-                        val extMap = buildExtMap(sdkMsg)
-                        val serverMsg = Message(
-                            messageId = sdkMsg.getMsgId(),
-                            localId = localId,
-                            conversationId = sdkMsg.conversationId(),
-                            conversationType = convType,
-                            from = sdkMsg.from ?: "",
-                            to = sdkMsg.to ?: "",
-                            type = "text",
-                            text = (sdkMsg.body as? com.hyphenate.chat.EMTextMessageBody)?.message,
-                            serverTimestamp = sdkMsg.getMsgTime(),
-                            localTimestamp = sdkMsg.localTime(),
-                            status = MessageStatus.SENT,
-                            ext = extMap
-                        )
+                        val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+                            ConversationType.GROUP
+                        } else {
+                            ConversationType.SINGLE
+                        }
+                        val serverMsg = sdkMsg.toKitMessage(convType, overrideLocalId = localId)
+                            .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
                         DataLayer.promoteLocalToServer(localId, serverMsg)
+                        // 刷新会话列表的最后一条消息
+                        emClient.chatManager()
+                            .getConversation(sdkMsg.conversationId(), convType.toSdkType())
+                            ?.let { DataLayer.upsertConversation(it.toKitConversation()) }
                         cont.resume(serverMsg)
                     }
 
@@ -193,6 +358,32 @@ object EmKitSdk {
             MessageSendOutput(message = finalServerMsg)
         }
 
+        EmKit.register(Ops.messageResend) { input: MessageResendInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+                ?: throw IllegalArgumentException("未找到待重发消息: ${input.messageId}")
+            val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+                ConversationType.GROUP
+            } else {
+                ConversationType.SINGLE
+            }
+            val resent = suspendCoroutine<Message> { cont ->
+                sdkMsg.setMessageStatusCallback(object : EMCallBack {
+                    override fun onSuccess() {
+                        val kitMsg = sdkMsg.toKitMessage(convType)
+                            .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
+                        DataLayer.upsertMessage(kitMsg)
+                        cont.resume(kitMsg)
+                    }
+
+                    override fun onError(code: Int, error: String?) {
+                        cont.resumeWithException(RuntimeException("Resend failed $code: $error"))
+                    }
+                })
+                emClient.chatManager().sendMessage(sdkMsg)
+            }
+            MessageResendOutput(message = resent)
+        }
+
         EmKit.register(Ops.messageLoadHistory) { input: MessageLoadHistoryInput, _: OpContext ->
             val sdkConvType = input.type.toSdkType()
             val conv = emClient.chatManager().getConversation(input.conversationId, sdkConvType, true)
@@ -204,7 +395,6 @@ object EmKitSdk {
             ) ?: emptyList()
 
             val kitMessages = sdkMessages.map { it.toKitMessage(input.type) }
-            // Merge into existing window
             val existing = DataLayer.getWindow(input.type, input.conversationId).toMutableList()
             for (m in kitMessages) {
                 val idx = existing.indexOfFirst { it.messageId == m.messageId }
@@ -213,51 +403,396 @@ object EmKitSdk {
             DataLayer.setWindow(input.type, input.conversationId, existing)
             MessageLoadHistoryOutput(items = kitMessages)
         }
-    }
 
-    private fun buildExtMap(sdkMsg: EMMessage): Map<String, Any?> {
-        val extMap = mutableMapOf<String, Any?>()
-        try {
-            sdkMsg.getAttributes()?.let { attrs ->
-                for ((key, value) in attrs) {
-                    extMap[key] = value
+        EmKit.register(Ops.messageRecall) { input: MessageRecallInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+                ?: throw IllegalArgumentException("未找到待撤回消息: ${input.messageId}")
+            awaitCallback { cb -> emClient.chatManager().asyncRecallMessage(sdkMsg, cb) }
+            DataLayer.removeMessageById(input.messageId)
+        }
+
+        EmKit.register(Ops.messageDelete) { input: MessageDeleteInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+            if (sdkMsg != null) {
+                val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+                    EMConversation.EMConversationType.GroupChat
+                } else {
+                    EMConversation.EMConversationType.Chat
+                }
+                val conv = emClient.chatManager().getConversation(sdkMsg.conversationId(), convType, false)
+                conv?.removeMessage(input.messageId)
+            }
+            DataLayer.removeMessageById(input.messageId)
+        }
+
+        EmKit.register(Ops.messageSendReadAck) { input: MessageSendReadAckInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+            if (sdkMsg != null) {
+                awaitCallback { cb ->
+                    emClient.chatManager().asyncSendMessageReadReceipts(listOf(sdkMsg), cb)
                 }
             }
-        } catch (_: Exception) {}
-        return extMap
+        }
+
+        EmKit.register(Ops.messageDownloadAttachment) { input: MessageDownloadAttachmentInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+                ?: throw IllegalArgumentException("未找到带附件的消息: ${input.messageId}")
+            awaitCallback { cb -> emClient.chatManager().downloadAttachment(sdkMsg, cb) }
+            val fileBody = sdkMsg.body as? com.hyphenate.chat.EMFileMessageBody
+            MessageDownloadAttachmentOutput(localPath = fileBody?.localUrl ?: "")
+        }
     }
 
-    private fun attachSdkListeners(emClient: EMClient) {
-        // Remove old listeners if re-setup
+    /** 根据 Kit Message 构造对应的环信 SDK EMMessage（不覆写 msgId 以保证原生层 ACK 匹配） */
+    private fun buildSdkMessage(msg: Message): EMMessage {
+        val sdkMsg = when (msg.type) {
+            MessageType.TEXT -> EMMessage.createTextSendMessage(msg.text ?: "", msg.conversationId)
+            MessageType.IMAGE -> {
+                val path = msg.attachment?.localPath
+                    ?: throw IllegalArgumentException("图片消息缺少 attachment.localPath")
+                EMMessage.createImageSendMessage(path, false, msg.conversationId)
+            }
+            MessageType.VOICE -> {
+                val path = msg.attachment?.localPath
+                    ?: throw IllegalArgumentException("语音消息缺少 attachment.localPath")
+                val durationSec = ((msg.attachment.durationMs ?: 1000) / 1000).coerceAtLeast(1)
+                EMMessage.createVoiceSendMessage(path, durationSec, msg.conversationId)
+            }
+            MessageType.VIDEO -> {
+                val path = msg.attachment?.localPath
+                    ?: throw IllegalArgumentException("视频消息缺少 attachment.localPath")
+                val durationSec = ((msg.attachment.durationMs ?: 1000) / 1000).coerceAtLeast(1)
+                EMMessage.createVideoSendMessage(path, msg.attachment.thumbnailUrl ?: "", durationSec, msg.conversationId)
+            }
+            MessageType.FILE -> {
+                val path = msg.attachment?.localPath
+                    ?: throw IllegalArgumentException("文件消息缺少 attachment.localPath")
+                EMMessage.createFileSendMessage(path, msg.conversationId)
+            }
+            MessageType.LOCATION -> {
+                val loc = msg.location ?: throw IllegalArgumentException("位置消息缺少 location")
+                EMMessage.createSendMessage(EMMessage.Type.LOCATION).apply {
+                    to = msg.conversationId
+                    addBody(
+                        EMLocationMessageBody(
+                            loc.address ?: "",
+                            loc.latitude,
+                            loc.longitude,
+                            loc.name ?: ""
+                        )
+                    )
+                    // 规范要求附带 GCJ-02 坐标系标识
+                    setAttribute("coordType", "gcj02")
+                }
+            }
+            MessageType.USER_CARD -> {
+                val card = msg.card ?: throw IllegalArgumentException("名片消息缺少 card")
+                val body = EMCustomMessageBody(MessageTypeIds.USER_CARD).apply {
+                    params = mutableMapOf(
+                        "uid" to card.userId,
+                        "nickname" to (card.nickname ?: ""),
+                        "avatar" to (card.avatarUrl ?: "")
+                    )
+                }
+                EMMessage.createSendMessage(EMMessage.Type.CUSTOM).apply {
+                    to = msg.conversationId
+                    addBody(body)
+                }
+            }
+        }
+
+        if (msg.conversationType == ConversationType.GROUP) {
+            sdkMsg.chatType = EMMessage.ChatType.GroupChat
+        }
+        return sdkMsg
+    }
+
+    // ======================== 联系人与好友申请 Op ========================
+
+    private fun registerContactOps(emClient: EMClient) {
+        EmKit.register(Ops.contactLoadList) { _: Unit, _: OpContext ->
+            // 环信 5.2.1 联系人由 SDK 自动同步至本地 DB，直接读取本地联系人列表
+            val contacts: List<EMContact> = awaitValueCallback { cb ->
+                emClient.contactManager().asyncFetchAllContactsFromLocal(cb)
+            }
+            val users = contacts.map { c ->
+                val cached = DataLayer.getUser(c.username)
+                cached ?: User(
+                    userId = c.username,
+                    nickname = c.remark?.takeIf { it.isNotEmpty() }
+                )
+            }
+            DataLayer.setContacts(users)
+            ContactLoadListOutput(items = users)
+        }
+
+        EmKit.register(Ops.contactSearchUser) { input: ContactSearchUserInput, _: OpContext ->
+            val keyword = input.keyword.trim()
+            if (keyword.isEmpty()) {
+                ContactSearchUserOutput(items = emptyList())
+            } else {
+                // 环信 IM SDK 不提供全局用户搜索，默认按精确 userId 构造候选，宿主可 override 接入业务搜索
+                val cached = DataLayer.getUser(keyword)
+                val user = cached ?: User(userId = keyword)
+                ContactSearchUserOutput(items = listOf(user))
+            }
+        }
+
+        EmKit.register(Ops.contactSendRequest) { input: ContactSendRequestInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.contactManager().asyncAddContact(input.userId, input.reason ?: "", cb)
+            }
+        }
+
+        EmKit.register(Ops.contactLoadRequests) { _: Unit, _: OpContext ->
+            ContactLoadRequestsOutput(items = DataLayer.contactRequests.value)
+        }
+
+        EmKit.register(Ops.contactAcceptRequest) { input: ContactAcceptRequestInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.contactManager().asyncAcceptInvitation(input.userId, cb)
+            }
+            DataLayer.updateContactRequestStatus(input.userId, ContactRequestStatus.ACCEPTED)
+            DataLayer.upsertContact(DataLayer.getUser(input.userId) ?: User(userId = input.userId))
+        }
+
+        EmKit.register(Ops.contactDeclineRequest) { input: ContactDeclineRequestInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.contactManager().asyncDeclineInvitation(input.userId, cb)
+            }
+            DataLayer.updateContactRequestStatus(input.userId, ContactRequestStatus.DECLINED)
+        }
+
+        EmKit.register(Ops.contactRemove) { input: ContactRemoveInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.contactManager().asyncDeleteContact(input.userId, cb)
+            }
+            DataLayer.removeContact(input.userId)
+        }
+    }
+
+    // ======================== 群组 Op ========================
+
+    private fun registerGroupOps(emClient: EMClient) {
+        EmKit.register(Ops.groupLoadJoined) { _: GroupLoadJoinedInput, _: OpContext ->
+            // 环信 5.2.1 群列表由 SDK 同步至本地，通过 getAllGroups() 读取
+            val sdkGroups: List<EMGroup> = emClient.groupManager().allGroups ?: emptyList()
+            val groups = sdkGroups.map { it.toKitGroup() }
+            DataLayer.upsertGroups(groups)
+            GroupLoadJoinedOutput(items = groups, nextCursor = null)
+        }
+
+        EmKit.register(Ops.groupFetchInfo) { input: GroupFetchInfoInput, _: OpContext ->
+            val sdkGroup: EMGroup = awaitValueCallback { cb ->
+                emClient.groupManager().asyncGetGroupFromServer(input.groupId, cb)
+            }
+            val group = sdkGroup.toKitGroup()
+            DataLayer.upsertGroup(group)
+            DataLayer.setGroupMembers(input.groupId, sdkGroup.toKitMembers())
+            GroupFetchInfoOutput(group = group)
+        }
+
+        EmKit.register(Ops.groupCreate) { input: GroupCreateInput, _: OpContext ->
+            val configs = EMGroupConfigs().apply {
+                maxUsers = 200
+                isPublic = false
+                allowInvites = input.allowMemberInvite
+                inviteNeedConfirm = false
+            }
+            val sdkGroup: EMGroup = awaitValueCallback { cb ->
+                emClient.groupManager().asyncCreateGroup(
+                    input.name,
+                    input.description ?: "",
+                    "",
+                    input.memberIds.toTypedArray(),
+                    "",
+                    configs,
+                    cb
+                )
+            }
+            val group = sdkGroup.toKitGroup()
+            DataLayer.upsertGroup(group)
+            DataLayer.setGroupMembers(group.groupId, sdkGroup.toKitMembers())
+            GroupCreateOutput(groupId = group.groupId)
+        }
+
+        EmKit.register(Ops.groupUpdateInfo) { input: GroupUpdateInfoInput, _: OpContext ->
+            if (input.name != null) {
+                awaitCallback { cb ->
+                    emClient.groupManager().asyncChangeGroupName(input.groupId, input.name, cb)
+                }
+            }
+            if (input.description != null) {
+                awaitCallback { cb ->
+                    emClient.groupManager().asyncChangeGroupDescription(input.groupId, input.description, cb)
+                }
+            }
+            if (input.announcement != null) {
+                awaitCallback { cb ->
+                    emClient.groupManager().asyncUpdateGroupAnnouncement(input.groupId, input.announcement, cb)
+                }
+            }
+            // 更新后回拉最新群资料写入数据层
+            val sdkGroup: EMGroup = awaitValueCallback { cb ->
+                emClient.groupManager().asyncGetGroupFromServer(input.groupId, cb)
+            }
+            DataLayer.upsertGroup(sdkGroup.toKitGroup())
+        }
+
+        EmKit.register(Ops.groupLoadMembers) { input: GroupLoadMembersInput, _: OpContext ->
+            val cursorResult: EMCursorResult<String> = awaitValueCallback { cb ->
+                emClient.groupManager().asyncFetchGroupMembers(input.groupId, input.cursor ?: "", 50, cb)
+            }
+            val sdkGroup = emClient.groupManager().getGroup(input.groupId)
+            val ownerId = sdkGroup?.owner
+            val admins = sdkGroup?.adminList?.toSet() ?: emptySet()
+
+            val resultMap = LinkedHashMap<String, GroupMember>()
+            if (input.cursor.isNullOrEmpty() && !ownerId.isNullOrEmpty()) {
+                resultMap[ownerId] = GroupMember(input.groupId, ownerId, GroupMemberRole.OWNER)
+            }
+            admins.forEach { a ->
+                if (!resultMap.containsKey(a)) {
+                    resultMap[a] = GroupMember(input.groupId, a, GroupMemberRole.ADMIN)
+                }
+            }
+            cursorResult.data?.forEach { uid ->
+                if (!resultMap.containsKey(uid)) {
+                    resultMap[uid] = GroupMember(input.groupId, uid, GroupMemberRole.MEMBER)
+                }
+            }
+
+            val items = resultMap.values.toList()
+            val merged = if (input.cursor.isNullOrEmpty()) {
+                items
+            } else {
+                (DataLayer.getGroupMembers(input.groupId) + items).distinctBy { it.userId }
+            }
+            DataLayer.setGroupMembers(input.groupId, merged)
+            GroupLoadMembersOutput(
+                items = items,
+                nextCursor = cursorResult.cursor?.takeIf { it.isNotEmpty() }
+            )
+        }
+
+        EmKit.register(Ops.groupAddMembers) { input: GroupAddMembersInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.groupManager().asyncAddUsersToGroup(input.groupId, input.userIds.toTypedArray(), cb)
+            }
+            val existing = DataLayer.getGroupMembers(input.groupId).toMutableList()
+            for (uid in input.userIds) {
+                if (existing.none { it.userId == uid }) {
+                    existing.add(GroupMember(input.groupId, uid, GroupMemberRole.MEMBER))
+                }
+            }
+            DataLayer.setGroupMembers(input.groupId, existing)
+        }
+
+        EmKit.register(Ops.groupRemoveMembers) { input: GroupRemoveMembersInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.groupManager().asyncRemoveUsersFromGroup(input.groupId, input.userIds, cb)
+            }
+            val remaining = DataLayer.getGroupMembers(input.groupId).filterNot { it.userId in input.userIds }
+            DataLayer.setGroupMembers(input.groupId, remaining)
+        }
+
+        EmKit.register(Ops.groupSetAdmin) { input: GroupSetAdminInput, _: OpContext ->
+            if (input.admin) {
+                awaitValueCallback<EMGroup> { cb ->
+                    emClient.groupManager().asyncAddGroupAdmin(input.groupId, input.userId, cb)
+                }
+            } else {
+                awaitValueCallback<EMGroup> { cb ->
+                    emClient.groupManager().asyncRemoveGroupAdmin(input.groupId, input.userId, cb)
+                }
+            }
+            val updated = DataLayer.getGroupMembers(input.groupId).map { m ->
+                if (m.userId == input.userId) {
+                    m.copy(role = if (input.admin) GroupMemberRole.ADMIN else GroupMemberRole.MEMBER)
+                } else m
+            }
+            DataLayer.setGroupMembers(input.groupId, updated)
+        }
+
+        EmKit.register(Ops.groupLeave) { input: GroupLeaveInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.groupManager().asyncLeaveGroup(input.groupId, cb)
+            }
+            DataLayer.removeGroup(input.groupId)
+            DataLayer.removeConversation(ConversationType.GROUP, input.groupId)
+        }
+
+        EmKit.register(Ops.groupDestroy) { input: GroupDestroyInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.groupManager().asyncDestroyGroup(input.groupId, cb)
+            }
+            DataLayer.removeGroup(input.groupId)
+            DataLayer.removeConversation(ConversationType.GROUP, input.groupId)
+        }
+
+        EmKit.register(Ops.groupTransferOwner) { input: GroupTransferOwnerInput, _: OpContext ->
+            awaitValueCallback<EMGroup> { cb ->
+                emClient.groupManager().asyncChangeOwner(input.groupId, input.newOwnerId, cb)
+            }
+            val updated = DataLayer.getGroupMembers(input.groupId).map { m ->
+                when (m.userId) {
+                    input.newOwnerId -> m.copy(role = GroupMemberRole.OWNER)
+                    else -> if (m.role == GroupMemberRole.OWNER) m.copy(role = GroupMemberRole.MEMBER) else m
+                }
+            }
+            DataLayer.setGroupMembers(input.groupId, updated)
+        }
+    }
+
+    // ======================== SDK 事件监听 ========================
+
+    private fun attachSdkListeners(emClient: EMClient, cfg: KitConfig) {
+        // 先移除旧监听，避免重复 setup 产生多重回调
         sdkConnectionListener?.let { emClient.removeConnectionListener(it) }
         sdkMessageListener?.let { emClient.chatManager()?.removeMessageListener(it) }
         sdkConversationListener?.let { emClient.chatManager()?.removeConversationListener(it) }
+        sdkContactListener?.let { emClient.contactManager()?.removeContactListener(it) }
+        sdkGroupListener?.let { emClient.groupManager()?.removeGroupChangeListener(it) }
 
         val connListener = object : EMConnectionListener {
             override fun onConnected() {
                 val state = ConnectionState.CONNECTED
-                connectionListeners.forEach { it(state) }
-                // Reconciliation: reload conversation list on reconnect
+                connectionListeners.toList().forEach { it(state) }
+                EmKit.emitEvent(EventNames.CONNECTION_CHANGED, ConnectionChangedPayload(state))
                 reconnectReconcile(emClient)
             }
 
             override fun onDisconnected(errorCode: Int) {
                 val state = ConnectionState.DISCONNECTED
-                connectionListeners.forEach { it(state) }
+                connectionListeners.toList().forEach { it(state) }
+                EmKit.emitEvent(EventNames.CONNECTION_CHANGED, ConnectionChangedPayload(state))
+            }
+
+            override fun onTokenWillExpire() {
+                EmKit.emitEvent(EventNames.AUTH_TOKEN_WILL_EXPIRE)
+                val uid = emClient.currentUser ?: return
+                sdkScope.launch {
+                    runCatching {
+                        val newToken = cfg.tokenProvider(uid)
+                        awaitCallback { cb -> emClient.renewToken(newToken, cb) }
+                    }
+                }
+            }
+
+            override fun onTokenExpired() {
+                EmKit.emitEvent(EventNames.AUTH_TOKEN_EXPIRED)
             }
 
             override fun onOfflineMessageSyncFinish() {
                 reconnectReconcile(emClient)
             }
 
-            // Post-login sync of the conversation list from the server. The SDK fires
-            // this on its own (default dataSyncType = CONVERSATIONS); reload after it.
             override fun onDataSyncFinish(
-                type: com.hyphenate.chat.EMOptions.EMDataSyncType?,
+                type: EMOptions.EMDataSyncType?,
                 errorCode: Int
             ) {
-                if (type == com.hyphenate.chat.EMOptions.EMDataSyncType.CONVERSATIONS) {
-                    val convList = emClient.chatManager()?.getAllConversationsBySort()
+                if (type == EMOptions.EMDataSyncType.CONVERSATIONS) {
+                    val convList = emClient.chatManager()?.allConversationsBySort
                         ?.map { it.toKitConversation() } ?: emptyList()
                     DataLayer.upsertConversationList(convList)
                 }
@@ -268,38 +803,49 @@ object EmKitSdk {
 
         val msgListener = object : EMMessageListener {
             override fun onMessageReceived(messages: List<EMMessage>) {
-                for (sdkMsg in messages) {
-                    // determine conversation type
-                    val convType = when (sdkMsg.chatType) {
-                        EMMessage.ChatType.GroupChat -> io.github.easemobcommunity.emkit.catalog.ConversationType.GROUP
-                        else -> io.github.easemobcommunity.emkit.catalog.ConversationType.SINGLE
-                    }
-                    val kitMsg = sdkMsg.toKitMessage(convType)
-                    DataLayer.upsertMessage(kitMsg)
+                sdkScope.launch {
+                    for (sdkMsg in messages) {
+                        val convType = when (sdkMsg.chatType) {
+                            EMMessage.ChatType.GroupChat -> ConversationType.GROUP
+                            else -> ConversationType.SINGLE
+                        }
+                        val rawKitMsg = sdkMsg.toKitMessage(convType)
+                        // 经过接收后中间件（返回 null 表示过滤）
+                        val kitMsg = EmKit.runAfterReceive(rawKitMsg) ?: continue
+                        DataLayer.upsertMessage(kitMsg)
 
-                    // Update conversation unread: if this conv is active, mark as read immediately (unread stays 0)
-                    val key = DataLayer.conversationKey(convType, sdkMsg.conversationId())
-                    if (DataLayer.activeConversationKey == key) {
-                        // Auto clear unread
-                        emClient.chatManager().asyncClearConversationUnreadMessageCount(
-                            sdkMsg.conversationId(), object : EMCallBack {
-                                override fun onSuccess() {
-                                    DataLayer.updateConversationUnread(convType, sdkMsg.conversationId(), 0)
+                        // 若该会话正处于打开状态，自动清零未读数
+                        val key = DataLayer.conversationKey(convType, sdkMsg.conversationId())
+                        if (DataLayer.activeConversationKey == key) {
+                            emClient.chatManager().asyncClearConversationUnreadMessageCount(
+                                sdkMsg.conversationId(),
+                                object : EMCallBack {
+                                    override fun onSuccess() {
+                                        DataLayer.updateConversationUnread(convType, sdkMsg.conversationId(), 0)
+                                    }
+                                    override fun onError(code: Int, msg: String?) {}
                                 }
-                                override fun onError(code: Int, msg: String?) {}
-                            }
-                        )
-                    } else {
-                        // Refresh unread from SDK
-                        val conv = emClient.chatManager().getConversation(sdkMsg.conversationId(), convType.toSdkType())
-                        val unread = conv?.getUnreadMsgCount() ?: 0
-                        DataLayer.updateConversationUnread(convType, sdkMsg.conversationId(), unread)
-                    }
+                            )
+                        } else {
+                            val conv = emClient.chatManager()
+                                .getConversation(sdkMsg.conversationId(), convType.toSdkType())
+                            val unread = conv?.unreadMsgCount ?: 0
+                            DataLayer.updateConversationUnread(convType, sdkMsg.conversationId(), unread)
+                        }
 
-                    // Upsert conversation with new last message
-                    val conv = emClient.chatManager().getConversation(sdkMsg.conversationId(), convType.toSdkType())
-                    if (conv != null) {
-                        DataLayer.upsertConversation(conv.toKitConversation())
+                        // 更新会话最后一条消息摘要
+                        emClient.chatManager()
+                            .getConversation(sdkMsg.conversationId(), convType.toSdkType())
+                            ?.let { DataLayer.upsertConversation(it.toKitConversation()) }
+                    }
+                }
+            }
+
+            override fun onMessageRecalledWithExt(recallMessageInfo: List<EMRecallMessageInfo>) {
+                for (info in recallMessageInfo) {
+                    val recalledId = info.recallMessageId ?: info.recallMessage?.msgId
+                    if (!recalledId.isNullOrEmpty()) {
+                        DataLayer.removeMessageById(recalledId)
                     }
                 }
             }
@@ -309,61 +855,148 @@ object EmKitSdk {
 
         val convListener = object : EMConversationListener {
             override fun onConversationUpdate() {
-                // reload conversation list from SDK
-                val convList = emClient.chatManager()?.getAllConversationsBySort()
+                val convList = emClient.chatManager()?.allConversationsBySort
                     ?.map { it.toKitConversation() } ?: emptyList()
                 DataLayer.upsertConversationList(convList)
             }
         }
         sdkConversationListener = convListener
         emClient.chatManager()?.addConversationListener(convListener)
+
+        val contactListener = object : EMContactListener {
+            override fun onContactAdded(username: String) {
+                DataLayer.upsertContact(DataLayer.getUser(username) ?: User(userId = username))
+            }
+
+            override fun onContactDeleted(username: String) {
+                DataLayer.removeContact(username)
+            }
+
+            override fun onContactInvited(username: String, reason: String?) {
+                val cached = DataLayer.getUser(username)
+                DataLayer.upsertContactRequest(
+                    ContactRequest(
+                        userId = username,
+                        nickname = cached?.nickname,
+                        avatarUrl = cached?.avatarUrl,
+                        reason = reason,
+                        timestamp = nowEpochSeconds(),
+                        status = ContactRequestStatus.PENDING
+                    )
+                )
+            }
+
+            override fun onFriendRequestAccepted(username: String) {
+                DataLayer.updateContactRequestStatus(username, ContactRequestStatus.ACCEPTED)
+                DataLayer.upsertContact(DataLayer.getUser(username) ?: User(userId = username))
+            }
+
+            override fun onFriendRequestDeclined(username: String) {
+                DataLayer.updateContactRequestStatus(username, ContactRequestStatus.DECLINED)
+            }
+        }
+        sdkContactListener = contactListener
+        emClient.contactManager()?.setContactListener(contactListener)
+
+        val groupListener = object : EMGroupChangeListener {
+            override fun onInvitationReceived(groupId: String, groupName: String?, inviter: String?, reason: String?) {}
+            override fun onRequestToJoinReceived(groupId: String, groupName: String?, applicant: String?, reason: String?) {}
+            override fun onRequestToJoinAccepted(groupId: String, groupName: String?, accepter: String?) {}
+            override fun onRequestToJoinDeclined(
+                groupId: String,
+                groupName: String?,
+                decliner: String?,
+                reason: String?,
+                applicant: String?
+            ) {}
+            override fun onInvitationAccepted(groupId: String, invitee: String?, reason: String?) {}
+            override fun onInvitationDeclined(groupId: String, invitee: String?, reason: String?) {}
+            override fun onUserRemoved(groupId: String, groupName: String?) {
+                DataLayer.removeGroup(groupId)
+            }
+            override fun onGroupDestroyed(groupId: String, groupName: String?) {
+                DataLayer.removeGroup(groupId)
+            }
+            override fun onAutoAcceptInvitationFromGroup(groupId: String, inviter: String?, inviteMessage: String?) {
+                emClient.groupManager().getGroup(groupId)?.let { DataLayer.upsertGroup(it.toKitGroup()) }
+            }
+            override fun onMuteListAdded(groupId: String, mutes: MutableList<String>?, muteExpire: Long) {}
+            override fun onMuteListRemoved(groupId: String, mutes: MutableList<String>?) {}
+            override fun onWhiteListAdded(groupId: String, whitelist: MutableList<String>?) {}
+            override fun onWhiteListRemoved(groupId: String, whitelist: MutableList<String>?) {}
+            override fun onAllMemberMuteStateChanged(groupId: String, isMuted: Boolean) {}
+            override fun onAdminAdded(groupId: String, administrator: String) {
+                val updated = DataLayer.getGroupMembers(groupId).map {
+                    if (it.userId == administrator) it.copy(role = GroupMemberRole.ADMIN) else it
+                }
+                DataLayer.setGroupMembers(groupId, updated)
+            }
+            override fun onAdminRemoved(groupId: String, administrator: String) {
+                val updated = DataLayer.getGroupMembers(groupId).map {
+                    if (it.userId == administrator) it.copy(role = GroupMemberRole.MEMBER) else it
+                }
+                DataLayer.setGroupMembers(groupId, updated)
+            }
+            override fun onOwnerChanged(groupId: String, newOwner: String, oldOwner: String) {
+                val updated = DataLayer.getGroupMembers(groupId).map {
+                    when (it.userId) {
+                        newOwner -> it.copy(role = GroupMemberRole.OWNER)
+                        oldOwner -> it.copy(role = GroupMemberRole.MEMBER)
+                        else -> it
+                    }
+                }
+                DataLayer.setGroupMembers(groupId, updated)
+            }
+            override fun onMembersJoined(groupId: String, members: List<String>) {
+                val existing = DataLayer.getGroupMembers(groupId).toMutableList()
+                var changed = false
+                for (member in members) {
+                    if (existing.none { it.userId == member }) {
+                        existing.add(GroupMember(groupId, member, GroupMemberRole.MEMBER))
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    DataLayer.setGroupMembers(groupId, existing)
+                }
+            }
+            override fun onMembersExited(groupId: String, members: List<String>) {
+                val exitedSet = members.toSet()
+                DataLayer.setGroupMembers(
+                    groupId,
+                    DataLayer.getGroupMembers(groupId).filterNot { it.userId in exitedSet }
+                )
+            }
+            override fun onAnnouncementChanged(groupId: String, announcement: String?) {
+                val current = DataLayer.groups.value.find { it.groupId == groupId } ?: return
+                DataLayer.upsertGroup(current.copy(announcement = announcement))
+            }
+            override fun onSharedFileAdded(groupId: String, sharedFile: EMMucSharedFile?) {}
+            override fun onSharedFileDeleted(groupId: String, fileId: String?) {}
+        }
+        sdkGroupListener = groupListener
+        emClient.groupManager()?.addGroupChangeListener(groupListener)
     }
 
+    /** 重连或离线同步完成后刷新会话列表与当前打开的聊天窗口 */
     private fun reconnectReconcile(emClient: EMClient) {
-        // Reload conversations
-        val convList = emClient.chatManager()?.getAllConversationsBySort()
+        val convList = emClient.chatManager()?.allConversationsBySort
             ?.map { it.toKitConversation() } ?: emptyList()
         DataLayer.upsertConversationList(convList)
 
-        // If there's an active conversation, re-fetch last page from local DB
-        val activeKey = DataLayer.activeConversationKey
-        if (activeKey != null) {
-            val parts = activeKey.split(":", limit = 2)
-            if (parts.size == 2) {
-                val typeStr = parts[0]
-                val convId = parts[1]
-                val convType = io.github.easemobcommunity.emkit.catalog.ConversationType.values()
-                    .find { it.value == typeStr } ?: return
-                val sdkConvType = convType.toSdkType()
-                val conv = emClient.chatManager()?.getConversation(convId, sdkConvType, true) ?: return
-                val sdkMessages = conv.loadMoreMsgFromDB("", 20, EMConversation.EMSearchDirection.UP)
-                val kitMessages = sdkMessages.map { it.toKitMessage(convType) }
-                val existing = DataLayer.getWindow(convType, convId).toMutableList()
-                for (m in kitMessages) {
-                    val idx = existing.indexOfFirst { it.messageId == m.messageId }
-                    if (idx >= 0) existing[idx] = m else existing.add(m)
-                }
-                DataLayer.setWindow(convType, convId, existing)
-            }
+        val activeKey = DataLayer.activeConversationKey ?: return
+        val parts = activeKey.split(":", limit = 2)
+        if (parts.size != 2) return
+        val convType = ConversationType.values().find { it.value == parts[0] } ?: return
+        val convId = parts[1]
+        val conv = emClient.chatManager()?.getConversation(convId, convType.toSdkType(), true) ?: return
+        val sdkMessages = conv.loadMoreMsgFromDB("", 20, EMConversation.EMSearchDirection.UP)
+        val kitMessages = sdkMessages.map { it.toKitMessage(convType) }
+        val existing = DataLayer.getWindow(convType, convId).toMutableList()
+        for (m in kitMessages) {
+            val idx = existing.indexOfFirst { it.messageId == m.messageId }
+            if (idx >= 0) existing[idx] = m else existing.add(m)
         }
-    }
-
-    /** Convenience: login via kit op */
-    suspend fun login(userId: String) {
-        EmKit.run(Ops.authLogin, AuthLoginInput(userId))
-    }
-
-    /** Cleanup on logout: clear data layer, remove SDK listeners */
-    fun teardown() {
-        client?.let { c ->
-            sdkConnectionListener?.let { c.removeConnectionListener(it) }
-            sdkMessageListener?.let { c.chatManager()?.removeMessageListener(it) }
-            sdkConversationListener?.let { c.chatManager()?.removeConversationListener(it) }
-        }
-        client = null
-        config = null
-        DataLayer.reset()
-        EmKit.reset()
-        connectionListeners.clear()
+        DataLayer.setWindow(convType, convId, existing)
     }
 }
