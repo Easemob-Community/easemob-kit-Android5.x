@@ -67,6 +67,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Test
+    // Hyphenate SDK
+    implementation("io.hyphenate:hyphenate-chat:5.2.1")
+
+    // Test
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14")
     testImplementation("androidx.test:core-ktx:1.6.1")
@@ -78,4 +82,11 @@ dependencies {
     testImplementation("androidx.arch.core:core-testing:2.2.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.fragment:fragment-testing-manifest:1.8.5")
+
+    // Instrumented tests
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
