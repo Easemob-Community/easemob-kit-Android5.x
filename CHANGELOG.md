@@ -2,6 +2,23 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.2.3] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.3`
+- **修改内容**：
+  1. **统一底部输入栏图标尺寸与多行底对齐（`ChatScreen.kt`）**：
+     - 将语音/键盘切换按钮升级为 `24.dp` 自定义矢量图标，与表情（`24.dp`）、加号（`24.dp`）视觉尺寸统一，按钮触控容器统一 `36.dp`；
+     - 底部输入栏 `Row` 改为 `verticalAlignment = Alignment.Bottom`，多行输入增高至最多 4 行时所有按钮稳稳底对齐。
+  2. **文件卡片区分收发方文案（`ChatScreen.kt`）**：
+     - 发送方上传中展示「上传中 xx%」+ 线性进度条，发送完成后展示「已上传」，失败展示「上传失败」；
+     - 接收方展示「点击下载 / 下载中 xx%（带线性进度条）/ 已下载」。
+  3. **全附件消息补齐发送上传实时进度（`DataLayer.kt`、`EmKitSdk.kt`、`ChatScreen.kt`）**：
+     - 在 `DataLayer` 新增 `uploadProgressFlow: StateFlow<Map<String, Int>>` 及 `updateUploadProgress` / `clearUploadProgress`；
+     - 在 `EmKitSdk` 的 `Ops.messageSend` 与 `Ops.messageResend` 的 `EMCallBack.onProgress` 中实时透传 `0..100` 上传进度，并在 `onSuccess` / `onError` 自动清理；
+     - 在 `ImageMessageBubble`、`VideoMessageBubble`、`FileMessageBubble`、`VoiceMessageBubble` 中全面展示实时上传与下载进度，并补充 `DataLayer` 上传进度单元测试。
+
 ## [0.2.2] - 2026-12-20
 
 - **修改人**：dujiepeng

@@ -370,10 +370,27 @@ object EmKitSdk {
             )
             DataLayer.upsertMessage(sendingMsg)
 
+            // 附件类消息（图片、视频、文件、语音）在发送前初始化 0% 上传进度
+            val tracksUploadProgress = msg.type.isAttachmentMessage()
+            if (tracksUploadProgress) {
+                DataLayer.updateUploadProgress(localId, 0)
+            }
+
             // 调用 SDK 发送并等待服务端回执
             val finalServerMsg = suspendCoroutine<Message> { cont ->
                 sdkMsg.setMessageStatusCallback(object : EMCallBack {
+                    override fun onProgress(progress: Int, status: String?) {
+                        // 将环信 SDK 0..100 上传进度实时透传至数据层
+                        if (tracksUploadProgress) {
+                            DataLayer.updateUploadProgress(localId, progress)
+                        }
+                    }
+
                     override fun onSuccess() {
+                        // 发送完成后立即清理上传进度状态
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(localId)
+                        }
                         val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
                             ConversationType.GROUP
                         } else {
@@ -381,6 +398,9 @@ object EmKitSdk {
                         }
                         val serverMsg = sdkMsg.toKitMessage(convType, overrideLocalId = localId)
                             .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(serverMsg.messageId)
+                        }
                         DataLayer.promoteLocalToServer(localId, serverMsg)
                         // 记录发送成功日志，便于端到端核验各类型消息状态
                         Log.i(
@@ -395,6 +415,10 @@ object EmKitSdk {
                     }
 
                     override fun onError(code: Int, error: String?) {
+                        // 发送失败时清理上传进度，避免气泡停留在上传态
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(localId)
+                        }
                         Log.e("EmKitSdk", "messageSendFailed localId=$localId type=${msg.type} code=$code error=$error")
                         val failedMsg = sendingMsg.copy(status = MessageStatus.FAILED)
                         DataLayer.upsertMessage(failedMsg)
@@ -415,16 +439,36 @@ object EmKitSdk {
             } else {
                 ConversationType.SINGLE
             }
+            // 重发附件消息时同步初始化并透传上传进度
+            val tracksUploadProgress = sdkMsg.body is com.hyphenate.chat.EMFileMessageBody
+            if (tracksUploadProgress) {
+                DataLayer.updateUploadProgress(input.messageId, 0)
+            }
             val resent = suspendCoroutine<Message> { cont ->
                 sdkMsg.setMessageStatusCallback(object : EMCallBack {
+                    override fun onProgress(progress: Int, status: String?) {
+                        if (tracksUploadProgress) {
+                            DataLayer.updateUploadProgress(input.messageId, progress)
+                        }
+                    }
+
                     override fun onSuccess() {
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(input.messageId)
+                        }
                         val kitMsg = sdkMsg.toKitMessage(convType)
                             .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(kitMsg.messageId)
+                        }
                         DataLayer.upsertMessage(kitMsg)
                         cont.resume(kitMsg)
                     }
 
                     override fun onError(code: Int, error: String?) {
+                        if (tracksUploadProgress) {
+                            DataLayer.clearUploadProgress(input.messageId)
+                        }
                         cont.resumeWithException(RuntimeException("Resend failed $code: $error"))
                     }
                 })
@@ -488,6 +532,13 @@ object EmKitSdk {
             MessageDownloadAttachmentOutput(localPath = localPath)
         }
     }
+
+    /** 判断消息类型是否为需要上传进度的附件消息（图片、视频、文件、语音） */
+    private fun MessageType.isAttachmentMessage(): Boolean =
+        this == MessageType.IMAGE ||
+            this == MessageType.VIDEO ||
+            this == MessageType.FILE ||
+            this == MessageType.VOICE
 
     /** 根据 Kit Message 构造对应的环信 SDK EMMessage（不覆写 msgId 以保证原生层 ACK 匹配） */
     private fun buildSdkMessage(msg: Message): EMMessage {

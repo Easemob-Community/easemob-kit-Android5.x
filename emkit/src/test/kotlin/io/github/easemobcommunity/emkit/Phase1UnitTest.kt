@@ -284,4 +284,26 @@ class Phase1UnitTest {
         assertEquals("2.0 KB", formatFileSize(2048))
         assertEquals("1.5 MB", formatFileSize((1.5 * 1024 * 1024).toInt()))
     }
+
+    @Test
+    fun dataLayer_tracksClampsAndClearsUploadProgress() {
+        // 更新上传进度并验证 0..100 钳位
+        DataLayer.updateUploadProgress("local-img-1", -10)
+        assertEquals(0, DataLayer.uploadProgressFlow.value["local-img-1"])
+
+        DataLayer.updateUploadProgress("local-img-1", 48)
+        assertEquals(48, DataLayer.uploadProgressFlow.value["local-img-1"])
+
+        DataLayer.updateUploadProgress("local-img-1", 150)
+        assertEquals(100, DataLayer.uploadProgressFlow.value["local-img-1"])
+
+        // 发送完成或失败后清理单条进度
+        DataLayer.clearUploadProgress("local-img-1")
+        assertNull(DataLayer.uploadProgressFlow.value["local-img-1"])
+
+        // reset 时清空全部上传进度
+        DataLayer.updateUploadProgress("local-file-2", 65)
+        DataLayer.reset()
+        assertTrue(DataLayer.uploadProgressFlow.value.isEmpty())
+    }
 }

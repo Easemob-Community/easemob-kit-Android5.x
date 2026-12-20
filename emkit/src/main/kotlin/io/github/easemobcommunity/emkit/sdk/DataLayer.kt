@@ -74,6 +74,10 @@ object DataLayer {
     private val _users = MutableStateFlow<Map<String, User>>(emptyMap())
     val users: StateFlow<Map<String, User>> = _users.asStateFlow()
 
+    // ---- 附件发送上传实时进度：localId / messageId -> 0..100 ----
+    private val _uploadProgressFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val uploadProgressFlow: StateFlow<Map<String, Int>> = _uploadProgressFlow.asStateFlow()
+
     // 本地 id -> 服务端 id 映射表
     private val localToServerId = mutableMapOf<String, String>()
 
@@ -90,8 +94,25 @@ object DataLayer {
         _groups.value = emptyList()
         _groupMembers.value = emptyMap()
         _users.value = emptyMap()
+        _uploadProgressFlow.value = emptyMap()
         localToServerId.clear()
         activeConversationKey = null
+    }
+
+    /** 更新指定附件消息的上传实时进度（自动钳位到 0..100） */
+    fun updateUploadProgress(messageId: String, progress: Int) {
+        if (messageId.isBlank()) return
+        val clamped = progress.coerceIn(0, 100)
+        // 若当前值未变化则跳过写入，减少不必要的重组
+        if (_uploadProgressFlow.value[messageId] == clamped) return
+        _uploadProgressFlow.value = _uploadProgressFlow.value + (messageId to clamped)
+    }
+
+    /** 清理指定附件消息的上传进度（发送成功或失败后调用） */
+    fun clearUploadProgress(messageId: String) {
+        if (messageId.isBlank()) return
+        if (!_uploadProgressFlow.value.containsKey(messageId)) return
+        _uploadProgressFlow.value = _uploadProgressFlow.value - messageId
     }
 
     /** 构造会话主键 */

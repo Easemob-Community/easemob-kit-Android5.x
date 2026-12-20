@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -80,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -197,6 +199,8 @@ fun ChatScreen(
     var manualCardUserId by remember { mutableStateOf("") }
     var showVoicePicker by remember { mutableStateOf(false) }
 
+    // 附件发送上传实时进度表（localId / messageId -> 0..100）
+    val uploadProgressMap by DataLayer.uploadProgressFlow.collectAsState()
     // 附件下载实时进度表（messageId -> 0..100）
     val downloadProgressMap = remember { mutableStateMapOf<String, Int>() }
     // 当前正在播放的语音消息 ID 及 MediaPlayer 实例
@@ -616,10 +620,12 @@ fun ChatScreen(
                         if (showTimeDivider) {
                             ChatTimeDivider(timestampSec = msg.timestamp)
                         }
+                        val uploadProgress = uploadProgressMap[msg.localId] ?: uploadProgressMap[msg.messageId]
                         MessageRow(
                             message = msg,
                             senderName = senderName,
                             showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
+                            uploadProgress = uploadProgress,
                             downloadProgress = downloadProgressMap[msg.messageId],
                             isVoicePlaying = playingVoiceId == msg.messageId,
                             onLongPress = { longPressedMessage = msg },
@@ -654,18 +660,18 @@ fun ChatScreen(
 
             HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
 
-            // 底部输入栏：语音切换 | 输入框/按住说话 | 表情 | + 或 发送
+            // 底部输入栏：语音切换 | 输入框/按住说话 | 表情 | + 或 发送（多行增高时按钮统一底对齐）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(EmKitColors.Surface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Bottom
             ) {
-                // 语音/键盘切换按钮
+                // 语音/键盘切换按钮（统一 36dp 触控区 + 24dp 图标视觉尺寸）
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .border(1.dp, EmKitColors.Line, CircleShape)
                         .clickable {
@@ -677,22 +683,21 @@ fun ChatScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (voiceMode) "键" else "语",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = EmKitColors.Ink
+                    ComposerVoiceToggleIcon(
+                        isVoiceMode = voiceMode,
+                        tint = EmKitColors.Ink,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // 中间区域：文本输入框 或 按住说话按钮
+                // 中间区域：文本输入框（最多 4 行自动增高）或 按住说话按钮
                 if (voiceMode) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .height(36.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(EmKitColors.Background)
                             .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(10.dp))
@@ -728,10 +733,11 @@ fun ChatScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 36.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(EmKitColors.Background)
                             .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (inputText.isEmpty()) {
@@ -745,7 +751,7 @@ fun ChatScreen(
                             value = inputText,
                             onValueChange = { inputText = it },
                             maxLines = 4,
-                            textStyle = TextStyle(color = EmKitColors.Ink, fontSize = 14.sp),
+                            textStyle = TextStyle(color = EmKitColors.Ink, fontSize = 14.sp, lineHeight = 20.sp),
                             cursorBrush = SolidColor(EmKitColors.Brand),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -754,7 +760,7 @@ fun ChatScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // 表情快捷面板按钮
+                // 表情快捷面板按钮（统一 36dp 触控区 + 24dp 图标视觉尺寸）
                 IconButton(
                     onClick = {
                         voiceMode = false
@@ -765,19 +771,19 @@ fun ChatScreen(
                             ComposerPanel.EMOJI
                         }
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Face,
                         contentDescription = "表情",
                         tint = if (activePanel == ComposerPanel.EMOJI) EmKitColors.Brand else EmKitColors.Ink,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                // 动态右侧按钮：有文字显示翡翠绿「发送」，无文字显示「+」
+                // 动态右侧按钮：有文字显示翡翠绿「发送」，无文字显示「+」（统一 36dp 高度 + 24dp 图标）
                 if (inputText.isNotBlank() && !voiceMode) {
                     Button(
                         onClick = { sendTextMessage() },
@@ -787,14 +793,14 @@ fun ChatScreen(
                         ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.height(36.dp)
                     ) {
                         Text("发送", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(
                                 if (activePanel == ComposerPanel.PLUS) EmKitColors.Brand else EmKitColors.Background
@@ -819,7 +825,7 @@ fun ChatScreen(
                             imageVector = Icons.Default.Add,
                             contentDescription = "更多功能",
                             tint = if (activePanel == ComposerPanel.PLUS) Color.White else EmKitColors.Ink,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -1077,6 +1083,130 @@ fun ChatScreen(
     }
 }
 
+/**
+ * 底部输入栏语音/键盘切换矢量图标（24dp 视觉尺寸，与表情、加号图标保持一致）。
+ */
+@Composable
+private fun ComposerVoiceToggleIcon(
+    isVoiceMode: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = 1.7.dp.toPx()
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        if (isVoiceMode) {
+            // 键盘图标：外框 + 两排按键点 + 底部空格条
+            val left = size.width * 0.14f
+            val top = size.height * 0.24f
+            val rectW = size.width * 0.72f
+            val rectH = size.height * 0.52f
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(left, top),
+                size = Size(rectW, rectH),
+                cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                style = Stroke(width = strokeWidth)
+            )
+            // 第一排 3 个按键点
+            val dotR = 1.dp.toPx()
+            val row1Y = top + rectH * 0.34f
+            listOf(0.28f, 0.50f, 0.72f).forEach { rx ->
+                drawCircle(color = tint, radius = dotR, center = Offset(left + rectW * rx, row1Y))
+            }
+            // 底部空格键横线
+            val spaceY = top + rectH * 0.68f
+            drawLine(
+                color = tint,
+                start = Offset(left + rectW * 0.28f, spaceY),
+                end = Offset(left + rectW * 0.72f, spaceY),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round
+            )
+        } else {
+            // 语音声波图标：左侧圆点 + 两道向右扩散声波弧线，居中排布
+            val originX = size.width * 0.28f
+            drawCircle(
+                color = tint,
+                radius = 1.6.dp.toPx(),
+                center = Offset(originX, cy)
+            )
+            val r1 = size.width * 0.24f
+            drawArc(
+                color = tint,
+                startAngle = -42f,
+                sweepAngle = 84f,
+                useCenter = false,
+                topLeft = Offset(originX - r1, cy - r1),
+                size = Size(r1 * 2f, r1 * 2f),
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+            val r2 = size.width * 0.44f
+            drawArc(
+                color = tint,
+                startAngle = -42f,
+                sweepAngle = 84f,
+                useCenter = false,
+                topLeft = Offset(originX - r2, cy - r2),
+                size = Size(r2 * 2f, r2 * 2f),
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+/**
+ * 附件上传/下载通用 48dp 环形进度徽标（半透明暗底 + 白色进度弧 + 中央百分比）。
+ */
+@Composable
+private fun AttachmentCircularProgressBadge(
+    progress: Int,
+    modifier: Modifier = Modifier
+) {
+    val pct = progress.coerceIn(0, 100)
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.48f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 2.8.dp.toPx()
+            val inset = strokePx / 2f + 1.dp.toPx()
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val topLeft = Offset(inset, inset)
+            // 底层半透明轨道
+            drawArc(
+                color = Color.White.copy(alpha = 0.28f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx)
+            )
+            // 实时进度弧线
+            drawArc(
+                color = Color.White,
+                startAngle = -90f,
+                sweepAngle = 360f * (pct / 100f),
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+        Text(
+            text = "$pct%",
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
 /** 居中时间分组条（相邻消息间隔超过 5 分钟时显示） */
 @Composable
 private fun ChatTimeDivider(timestampSec: Int) {
@@ -1108,6 +1238,7 @@ private fun MessageRow(
     message: Message,
     senderName: String,
     showSenderName: Boolean,
+    uploadProgress: Int?,
     downloadProgress: Int?,
     isVoicePlaying: Boolean,
     onLongPress: () -> Unit,
@@ -1186,29 +1317,33 @@ private fun MessageRow(
                     }
                 } else {
                     when (message.type) {
-                        // 纯净圆角图片气泡：无外层多余绿/白框
+                        // 纯净圆角图片气泡：无外层多余绿/白框，支持上传/下载实时环形进度遮罩
                         MessageType.IMAGE -> ImageMessageBubble(
                             message = message,
+                            uploadProgress = uploadProgress,
+                            downloadProgress = downloadProgress,
                             onClick = onImageClick,
                             onLongPress = onLongPress
                         )
-                        // 微信风视频三态气泡：封面 + 渐变 + 时长 + 中央播放/下载/环形进度
+                        // 微信风视频三态气泡：封面 + 渐变 + 时长 + 中央播放/下载/上传与下载环形进度
                         MessageType.VIDEO -> VideoMessageBubble(
                             message = message,
                             isSelf = isSelf,
+                            uploadProgress = uploadProgress,
                             downloadProgress = downloadProgress,
                             onClick = onVideoClick,
                             onLongPress = onLongPress
                         )
-                        // 微信风纯白圆角文件卡片：2 行文件名 + 大小/状态/进度条 + 扩展名文档图标
+                        // 微信风纯白圆角文件卡片：2 行文件名 + 区分收发方状态文案与实时上传/下载进度条 + 扩展名文档图标
                         MessageType.FILE -> FileMessageBubble(
                             message = message,
                             isSelf = isSelf,
+                            uploadProgress = uploadProgress,
                             downloadProgress = downloadProgress,
                             onClick = onFileClick,
                             onLongPress = onLongPress
                         )
-                        // 微信风语音条：弹性宽度 + Canvas 三道声波弧线律动动画 + 秒数
+                        // 微信风语音条：弹性宽度 + Canvas 三道声波弧线律动动画 + 秒数/实时上传下载进度
                         MessageType.VOICE -> VoiceMessageBubble(
                             message = message,
                             isSelf = isSelf,
@@ -1217,7 +1352,8 @@ private fun MessageRow(
                             bubbleShape = bubbleShape,
                             bubbleBorder = bubbleBorder,
                             isPlaying = isVoicePlaying,
-                            isDownloading = downloadProgress != null,
+                            uploadProgress = uploadProgress,
+                            downloadProgress = downloadProgress,
                             onClick = onVoiceClick,
                             onLongPress = onLongPress
                         )
@@ -1279,14 +1415,15 @@ private fun MessageRow(
                 }
             }
 
-            // 发送中状态提示与状态/底部插槽（已移除每条气泡下的重复时间戳）
+            // 发送中状态提示与状态/底部插槽（附件消息上传进度已在气泡内展示，避免重复提示）
             val statusSlot = EmKit.getSlot(SlotIds.MESSAGE_STATUS)
-            if ((isSelf && message.status == MessageStatus.SENDING) || statusSlot != null) {
+            val showInlineSendingText = isSelf && message.status == MessageStatus.SENDING && uploadProgress == null
+            if (showInlineSendingText || statusSlot != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 3.dp)
                 ) {
-                    if (isSelf && message.status == MessageStatus.SENDING) {
+                    if (showInlineSendingText) {
                         Text(
                             text = "发送中...",
                             fontSize = 10.sp,
@@ -1307,16 +1444,20 @@ private fun MessageRow(
 }
 
 /**
- * 纯净圆角图片气泡：无外层绿/白框，优先加载本地原图，其次异步加载远程缩略图/原图。
+ * 纯净圆角图片气泡：无外层绿/白框，优先加载本地原图，其次异步加载远程缩略图/原图；
+ * 上传中或下载中时在图片上方叠加半透明暗层与实时环形进度百分比。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ImageMessageBubble(
     message: Message,
+    uploadProgress: Int?,
+    downloadProgress: Int?,
     onClick: () -> Unit,
     onLongPress: () -> Unit
 ) {
     val att = message.attachment
+    val activeProgress = uploadProgress ?: downloadProgress
     val bitmap = rememberAsyncBitmap(
         cacheKey = "img:${message.messageId}:${att?.localPath}:${att?.thumbnailUrl}:${att?.remoteUrl}",
         localPath = att?.localPath,
@@ -1346,21 +1487,34 @@ private fun ImageMessageBubble(
                 color = EmKitColors.Muted
             )
         }
+
+        // 上传中或下载中：半透明遮罩 + 环形进度徽标
+        if (activeProgress != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.34f)),
+                contentAlignment = Alignment.Center
+            ) {
+                AttachmentCircularProgressBadge(progress = activeProgress)
+            }
+        }
     }
 }
 
 /**
  * 微信风视频三态气泡：
  * - 圆角视频封面缩略图 + 底部渐变 + 右下角格式化时长 `M:SS`；
- * - 发送方或本地已有视频：中央白色播放按钮（点击拉起系统播放器）；
- * - 接收方未下载：中央白色下载按钮；
- * - 下载中：环形进度条 + 中央百分比数字，完成后自动切换播放态。
+ * - 上传中或下载中：环形进度条 + 中央百分比数字，完成后自动切换播放态；
+ * - 发送方已上传或本地已有视频：中央白色播放按钮（点击拉起系统播放器）；
+ * - 接收方未下载：中央白色下载按钮。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoMessageBubble(
     message: Message,
     isSelf: Boolean,
+    uploadProgress: Int?,
     downloadProgress: Int?,
     onClick: () -> Unit,
     onLongPress: () -> Unit
@@ -1368,6 +1522,8 @@ private fun VideoMessageBubble(
     val att = message.attachment
     val localPath = att?.localPath
     val hasLocalVideo = !localPath.isNullOrBlank() && File(localPath).exists()
+    // 上传或下载中优先展示实时环形进度
+    val activeProgress = uploadProgress ?: downloadProgress
     // 发送方或本地已存在视频文件均直接进入可播放态
     val isReadyToPlay = isSelf || hasLocalVideo
     val durationLabel = remember(att?.durationMs) { formatDurationMmSs(att?.durationMs) }
@@ -1412,60 +1568,24 @@ private fun VideoMessageBubble(
         )
 
         // 中央 48dp 三态圆形指示按钮
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.40f))
-                .then(
-                    if (downloadProgress == null) {
-                        Modifier.border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
-                    } else {
-                        Modifier
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                // 状态 1：下载中 -> 环形进度条 + 百分比
-                downloadProgress != null -> {
-                    val pct = downloadProgress.coerceIn(0, 100)
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokePx = 2.8.dp.toPx()
-                        val inset = strokePx / 2f + 1.dp.toPx()
-                        val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
-                        val topLeft = Offset(inset, inset)
-                        // 底层半透明轨道
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.28f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokePx)
-                        )
-                        // 实时进度弧线
-                        drawArc(
-                            color = Color.White,
-                            startAngle = -90f,
-                            sweepAngle = 360f * (pct / 100f),
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                    }
-                    Text(
-                        text = "$pct%",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                // 状态 2：已就绪 -> 中央白色实心播放三角
-                isReadyToPlay -> {
+        if (activeProgress != null) {
+            // 状态 1：上传中 / 下载中 -> 环形进度条 + 百分比
+            AttachmentCircularProgressBadge(
+                progress = activeProgress,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.40f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isReadyToPlay) {
+                    // 状态 2：已就绪 -> 中央白色实心播放三角
                     Canvas(modifier = Modifier.size(18.dp)) {
                         val path = Path().apply {
                             moveTo(size.width * 0.26f, size.height * 0.14f)
@@ -1475,9 +1595,8 @@ private fun VideoMessageBubble(
                         }
                         drawPath(path = path, color = Color.White)
                     }
-                }
-                // 状态 3：接收方未下载 -> 中央白色向下下载箭头
-                else -> {
+                } else {
+                    // 状态 3：接收方未下载 -> 中央白色向下下载箭头
                     Canvas(modifier = Modifier.size(20.dp)) {
                         val stroke = 2.dp.toPx()
                         val cx = size.width / 2f
@@ -1547,13 +1666,16 @@ private fun resolveFileBadgeStyle(fileName: String): Pair<String, Color> {
 
 /**
  * 微信风纯白圆角文件卡片：
- * 左侧 2 行文件名 + 格式化大小 + 下载状态/进度条，右侧按扩展名着色的文档图标。
+ * 左侧 2 行文件名 + 格式化大小 + 收发方区分状态文案与实时进度条，右侧按扩展名着色的文档图标。
+ * - 发送方：上传中 xx%（带进度条）/ 已上传 / 上传失败；
+ * - 接收方：点击下载 / 下载中 xx%（带进度条）/ 已下载。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileMessageBubble(
     message: Message,
     isSelf: Boolean,
+    uploadProgress: Int?,
     downloadProgress: Int?,
     onClick: () -> Unit,
     onLongPress: () -> Unit
@@ -1561,12 +1683,23 @@ private fun FileMessageBubble(
     val att = message.attachment
     val fileName = att?.fileName?.takeIf { it.isNotBlank() } ?: "未知文件"
     val localPath = att?.localPath
-    val isDownloaded = isSelf || (!localPath.isNullOrBlank() && File(localPath).exists())
+    val isDownloaded = !isSelf && !localPath.isNullOrBlank() && File(localPath).exists()
     val sizeText = remember(att?.sizeBytes) { formatFileSize(att?.sizeBytes) }
-    val statusText = when {
-        downloadProgress != null -> "下载中 ${downloadProgress.coerceIn(0, 100)}%"
-        isDownloaded -> "已下载"
-        else -> "点击下载"
+    // 发送方跟踪上传进度，接收方跟踪下载进度
+    val activeProgress = if (isSelf) uploadProgress else downloadProgress
+    val statusText = if (isSelf) {
+        when {
+            uploadProgress != null -> "上传中 ${uploadProgress.coerceIn(0, 100)}%"
+            message.status == MessageStatus.SENDING -> "上传中 0%"
+            message.status == MessageStatus.FAILED -> "上传失败"
+            else -> "已上传"
+        }
+    } else {
+        when {
+            downloadProgress != null -> "下载中 ${downloadProgress.coerceIn(0, 100)}%"
+            isDownloaded -> "已下载"
+            else -> "点击下载"
+        }
     }
     val (extLabel, badgeColor) = remember(fileName) { resolveFileBadgeStyle(fileName) }
 
@@ -1600,10 +1733,11 @@ private fun FileMessageBubble(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (downloadProgress != null) {
+                // 发送方上传中或接收方下载中均展示线性进度条
+                if (activeProgress != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     LinearProgressIndicator(
-                        progress = { downloadProgress.coerceIn(0, 100) / 100f },
+                        progress = { activeProgress.coerceIn(0, 100) / 100f },
                         color = EmKitColors.Brand,
                         trackColor = EmKitColors.Line,
                         modifier = Modifier
@@ -1636,7 +1770,8 @@ private fun FileMessageBubble(
 
 /**
  * 微信风语音条气泡：
- * 宽度随秒数弹性伸展 + Canvas 三道声波弧线（播放期间 1→2→3 逐级律动动画）+ 秒数 `3"`。
+ * 宽度随秒数弹性伸展 + Canvas 三道声波弧线（播放期间 1→2→3 逐级律动动画）+ 秒数 `3"`；
+ * 上传中或下载中时实时展示进度百分比（如 `上传 45%` / `下载 60%`）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1648,13 +1783,21 @@ private fun VoiceMessageBubble(
     bubbleShape: RoundedCornerShape,
     bubbleBorder: BorderStroke?,
     isPlaying: Boolean,
-    isDownloading: Boolean,
+    uploadProgress: Int?,
+    downloadProgress: Int?,
     onClick: () -> Unit,
     onLongPress: () -> Unit
 ) {
     val durationSec = ((message.attachment?.durationMs ?: 1000) / 1000).coerceAtLeast(1)
-    // 宽度随秒数弹性伸展（最小 92dp，最大 220dp）
-    val bubbleWidth = (86f + durationSec.coerceAtMost(60) * 2.4f).coerceIn(92f, 220f).dp
+    // 上传/下载中展示明确百分比文案，其余时间展示秒数
+    val displayLabel = when {
+        uploadProgress != null -> "上传 ${uploadProgress.coerceIn(0, 100)}%"
+        downloadProgress != null -> "下载 ${downloadProgress.coerceIn(0, 100)}%"
+        else -> "$durationSec\""
+    }
+    // 宽度随秒数弹性伸展（最小 92dp，进度态放宽至至少 118dp 防止文案截断，最大 220dp）
+    val minWidth = if (uploadProgress != null || downloadProgress != null) 118f else 92f
+    val bubbleWidth = (86f + durationSec.coerceAtMost(60) * 2.4f).coerceIn(minWidth, 220f).dp
     val waveColor = if (isSelf) Color.White else EmKitColors.Brand
 
     Surface(
@@ -1675,10 +1818,11 @@ private fun VoiceMessageBubble(
         ) {
             if (isSelf) {
                 Text(
-                    text = if (isDownloading) "..." else "$durationSec\"",
+                    text = displayLabel,
                     color = textColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 VoiceWaveIndicator(
@@ -1694,10 +1838,11 @@ private fun VoiceMessageBubble(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isDownloading) "..." else "$durationSec\"",
+                    text = displayLabel,
                     color = textColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
                 )
             }
         }
