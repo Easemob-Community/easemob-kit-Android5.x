@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 暴露应用内部缓存、文件与外部缓存/文件目录，供系统播放器与文档预览器读取已下载附件 -->
+    <cache-path name="emkit_cache" path="." />
+    <files-path name="emkit_files" path="." />
+    <external-cache-path name="emkit_external_cache" path="." />
+    <external-files-path name="emkit_external_files" path="." />
+</paths>

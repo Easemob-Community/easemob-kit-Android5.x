@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import io.github.easemobcommunity.emkit.catalog.Message
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -246,6 +247,75 @@ fun formatEpochSeconds(epochSec: Int): String {
     if (epochSec <= 0) return ""
     val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
     return fmt.format(Date(epochSec.toLong() * 1000L))
+}
+
+/**
+ * 格式化聊天页居中时间分组条：
+ * - 当天：`HH:mm`
+ * - 昨天：`昨天 HH:mm`
+ * - 近 7 天内：`星期X HH:mm`
+ * - 更早：`M月d日 HH:mm`
+ */
+fun formatChatTimeDivider(epochSec: Int, nowMillis: Long = System.currentTimeMillis()): String {
+    if (epochSec <= 0) return ""
+    val targetMillis = epochSec.toLong() * 1000L
+    val targetDate = Date(targetMillis)
+    val hm = SimpleDateFormat("HH:mm", Locale.CHINA).format(targetDate)
+
+    // 计算目标日期与当前日期的零点自然日差值
+    val nowCal = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val targetCal = Calendar.getInstance().apply {
+        timeInMillis = targetMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val diffDays = ((nowCal.timeInMillis - targetCal.timeInMillis) / 86_400_000L).toInt()
+
+    return when {
+        diffDays == 0 -> hm
+        diffDays == 1 -> "昨天 $hm"
+        diffDays in 2..6 -> {
+            val weekday = when (targetCal.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.SUNDAY -> "星期日"
+                Calendar.MONDAY -> "星期一"
+                Calendar.TUESDAY -> "星期二"
+                Calendar.WEDNESDAY -> "星期三"
+                Calendar.THURSDAY -> "星期四"
+                Calendar.FRIDAY -> "星期五"
+                else -> "星期六"
+            }
+            "$weekday $hm"
+        }
+        else -> SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(targetDate)
+    }
+}
+
+/** 格式化视频时长为 `M:SS`（至少 1 秒） */
+fun formatDurationMmSs(durationMs: Int?): String {
+    val totalSec = ((durationMs ?: 1000) / 1000).coerceAtLeast(1)
+    val minutes = totalSec / 60
+    val seconds = totalSec % 60
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+}
+
+/** 格式化文件字节大小为可读字符串（B / KB / MB / GB） */
+fun formatFileSize(sizeBytes: Int?): String {
+    val bytes = sizeBytes ?: 0
+    if (bytes <= 0) return "0 B"
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        bytes < 1024 * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
 }
 
 /** 将消息转换为会话列表单行摘要文案 */

@@ -10,6 +10,17 @@
             android:launchMode="standard"
             android:exported="false"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
+
+        <!-- 内置 FileProvider，用于安全向系统视频播放器/文档应用共享本地已下载附件 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.emkit.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/emkit_file_paths" />
+        </provider>
     </application>
 
 </manifest>

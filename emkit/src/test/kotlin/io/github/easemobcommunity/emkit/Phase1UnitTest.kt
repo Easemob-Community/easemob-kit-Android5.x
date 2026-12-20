@@ -27,7 +27,11 @@ import io.github.easemobcommunity.emkit.core.EmPluginConflictException
 import io.github.easemobcommunity.emkit.core.EmPluginDependencyException
 import io.github.easemobcommunity.emkit.plugin.BuiltinPlugins
 import io.github.easemobcommunity.emkit.sdk.DataLayer
+import io.github.easemobcommunity.emkit.ui.compose.formatChatTimeDivider
+import io.github.easemobcommunity.emkit.ui.compose.formatDurationMmSs
+import io.github.easemobcommunity.emkit.ui.compose.formatFileSize
 import kotlinx.coroutines.runBlocking
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -243,5 +247,41 @@ class Phase1UnitTest {
         DataLayer.upsertContactRequest(ContactRequest("u9", reason = "r2", timestamp = 20, status = ContactRequestStatus.PENDING))
         assertEquals(1, DataLayer.contactRequests.value.size)
         assertEquals("r2", DataLayer.contactRequests.value[0].reason)
+    }
+
+    @Test
+    fun richMediaFormatters_timeDividerDurationAndFileSize() {
+        // 基准时间：2026-12-20 14:30:00（星期日）
+        val baseCal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 20, 14, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nowMillis = baseCal.timeInMillis
+
+        // 当天：HH:mm
+        val todaySec = (nowMillis / 1000L).toInt()
+        assertEquals("14:30", formatChatTimeDivider(todaySec, nowMillis))
+
+        // 昨天：昨天 HH:mm
+        val yesterdaySec = ((nowMillis - 86_400_000L) / 1000L).toInt()
+        assertEquals("昨天 14:30", formatChatTimeDivider(yesterdaySec, nowMillis))
+
+        // 3 天前（星期四）：星期四 HH:mm
+        val threeDaysAgoSec = ((nowMillis - 3L * 86_400_000L) / 1000L).toInt()
+        assertEquals("星期四 14:30", formatChatTimeDivider(threeDaysAgoSec, nowMillis))
+
+        // 10 天前（12月10日）：12月10日 HH:mm
+        val tenDaysAgoSec = ((nowMillis - 10L * 86_400_000L) / 1000L).toInt()
+        assertEquals("12月10日 14:30", formatChatTimeDivider(tenDaysAgoSec, nowMillis))
+
+        // 视频时长 M:SS
+        assertEquals("0:01", formatDurationMmSs(500))
+        assertEquals("0:05", formatDurationMmSs(5_000))
+        assertEquals("1:05", formatDurationMmSs(65_000))
+
+        // 文件大小格式化
+        assertEquals("512 B", formatFileSize(512))
+        assertEquals("2.0 KB", formatFileSize(2048))
+        assertEquals("1.5 MB", formatFileSize((1.5 * 1024 * 1024).toInt()))
     }
 }

@@ -20,7 +20,7 @@ import io.github.easemobcommunity.emkit.catalog.OpStartedPayload
  */
 object EmKit {
     /** 当前 UIKit 版本号 */
-    const val VERSION = "0.2.0"
+    const val VERSION = "0.2.2"
 
     /** 意图系统 */
     val intents = IntentSystem()

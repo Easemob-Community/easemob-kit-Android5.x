@@ -1,14 +1,19 @@
 package io.github.easemobcommunity.emkit.ui.compose
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.LruCache
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,7 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,6 +57,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -65,6 +71,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,9 +80,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -82,9 +96,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import io.github.easemobcommunity.emkit.catalog.ActionListIds
 import io.github.easemobcommunity.emkit.catalog.Attachment
 import io.github.easemobcommunity.emkit.catalog.CandidateSource
@@ -121,11 +137,19 @@ import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import io.github.easemobcommunity.emkit.sdk.nowEpochSeconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
+
+/** 内存缩略图缓存（最多缓存 48 张采样图，避免列表滚动重复 IO） */
+private val MediaBitmapCache = LruCache<String, Bitmap>(48)
 
 /** 底部扩展面板类型 */
 private enum class ComposerPanel { NONE, EMOJI, PLUS }
@@ -172,6 +196,132 @@ fun ChatScreen(
     var showCardPicker by remember { mutableStateOf(false) }
     var manualCardUserId by remember { mutableStateOf("") }
     var showVoicePicker by remember { mutableStateOf(false) }
+
+    // 附件下载实时进度表（messageId -> 0..100）
+    val downloadProgressMap = remember { mutableStateMapOf<String, Int>() }
+    // 当前正在播放的语音消息 ID 及 MediaPlayer 实例
+    var playingVoiceId by remember { mutableStateOf<String?>(null) }
+    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    // 停止并释放当前语音播放器
+    fun stopVoicePlayback() {
+        runCatching {
+            voicePlayer?.stop()
+            voicePlayer?.release()
+        }
+        voicePlayer = null
+        playingVoiceId = null
+    }
+
+    // 离开聊天页时自动释放音频资源
+    DisposableEffect(Unit) {
+        onDispose {
+            stopVoicePlayback()
+        }
+    }
+
+    // 使用 MediaPlayer 播放本地语音文件，播完自动停止声波律动动画
+    fun playLocalVoice(messageId: String, filePath: String) {
+        stopVoicePlayback()
+        try {
+            val player = MediaPlayer().apply {
+                setDataSource(filePath)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (playingVoiceId == messageId) {
+                        voicePlayer = null
+                        playingVoiceId = null
+                    }
+                }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (playingVoiceId == messageId) {
+                        voicePlayer = null
+                        playingVoiceId = null
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            voicePlayer = player
+            playingVoiceId = messageId
+        } catch (err: Exception) {
+            stopVoicePlayback()
+            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "语音播放失败：${err.message}"))
+        }
+    }
+
+    // 带实时进度回调下载附件（下载完成自动清理进度并在主线程回调本地路径）
+    fun downloadMessageAttachment(msg: Message, onDownloaded: (String) -> Unit = {}) {
+        if (downloadProgressMap.containsKey(msg.messageId)) return
+        downloadProgressMap[msg.messageId] = 0
+        scope.launch {
+            runCatching {
+                EmKitSdk.downloadAttachment(msg.messageId) { pct ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        downloadProgressMap[msg.messageId] = pct
+                    }
+                }
+            }.onSuccess { path ->
+                downloadProgressMap.remove(msg.messageId)
+                if (path.isNotBlank() && File(path).exists()) {
+                    onDownloaded(path)
+                }
+            }.onFailure { err ->
+                downloadProgressMap.remove(msg.messageId)
+                EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "下载失败：${err.message}"))
+            }
+        }
+    }
+
+    // 点击视频气泡：本地已有直接拉起系统播放器；未下载则带进度下载
+    fun handleVideoClick(msg: Message) {
+        val localPath = msg.attachment?.localPath
+        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            openLocalFileWithSystem(context, localPath, "video/*")
+        } else {
+            downloadMessageAttachment(msg)
+        }
+    }
+
+    // 点击文件卡片：本地已有直接系统预览；未下载则带进度下载
+    fun handleFileClick(msg: Message) {
+        val localPath = msg.attachment?.localPath
+        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            openLocalFileWithSystem(context, localPath, guessMimeType(msg.attachment.fileName ?: localPath))
+        } else {
+            downloadMessageAttachment(msg)
+        }
+    }
+
+    // 点击图片气泡：本地已有直接系统看图；未下载则自动下载后查看
+    fun handleImageClick(msg: Message) {
+        val localPath = msg.attachment?.localPath
+        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            openLocalFileWithSystem(context, localPath, "image/*")
+        } else {
+            downloadMessageAttachment(msg) { downloadedPath ->
+                openLocalFileWithSystem(context, downloadedPath, "image/*")
+            }
+        }
+    }
+
+    // 点击语音条：正在播放则停止；本地已有直接播放；未下载则自动下载后播放
+    fun handleVoiceClick(msg: Message) {
+        if (playingVoiceId == msg.messageId) {
+            stopVoicePlayback()
+            return
+        }
+        val localPath = msg.attachment?.localPath
+        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            playLocalVoice(msg.messageId, localPath)
+        } else {
+            downloadMessageAttachment(msg) { downloadedPath ->
+                playLocalVoice(msg.messageId, downloadedPath)
+            }
+        }
+    }
 
     // 记录当前活跃会话并自动标已读 + 拉取历史消息
     DisposableEffect(key) {
@@ -457,30 +607,44 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item { Spacer(modifier = Modifier.height(6.dp)) }
-                items(items = messages, key = { it.messageId }) { msg ->
+                itemsIndexed(items = messages, key = { _, it -> it.messageId }) { index, msg ->
+                    // 相邻消息间隔超过 5 分钟（300 秒）或首条消息时，显示一条居中时间分组条
+                    val showTimeDivider = index == 0 ||
+                        abs(msg.timestamp - messages[index - 1].timestamp) > 300
                     val senderName = users[msg.from]?.nickname ?: msg.from
-                    MessageRow(
-                        message = msg,
-                        senderName = senderName,
-                        showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
-                        onLongPress = { longPressedMessage = msg },
-                        onAvatarClick = { onAvatarClick(msg.from) },
-                        onRetry = {
-                            scope.launch {
-                                runCatching {
-                                    EmKit.run(Ops.messageResend, MessageResendInput(msg.messageId))
-                                }
-                            }
-                        },
-                        onLocationClick = {
-                            val loc = msg.location ?: return@MessageRow
-                            scope.launch {
-                                runCatching {
-                                    EmKit.run(Ops.locationView, LocationViewInput(loc, msg.messageId))
-                                }
-                            }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showTimeDivider) {
+                            ChatTimeDivider(timestampSec = msg.timestamp)
                         }
-                    )
+                        MessageRow(
+                            message = msg,
+                            senderName = senderName,
+                            showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
+                            downloadProgress = downloadProgressMap[msg.messageId],
+                            isVoicePlaying = playingVoiceId == msg.messageId,
+                            onLongPress = { longPressedMessage = msg },
+                            onAvatarClick = { onAvatarClick(msg.from) },
+                            onRetry = {
+                                scope.launch {
+                                    runCatching {
+                                        EmKit.run(Ops.messageResend, MessageResendInput(msg.messageId))
+                                    }
+                                }
+                            },
+                            onLocationClick = {
+                                val loc = msg.location ?: return@MessageRow
+                                scope.launch {
+                                    runCatching {
+                                        EmKit.run(Ops.locationView, LocationViewInput(loc, msg.messageId))
+                                    }
+                                }
+                            },
+                            onVideoClick = { handleVideoClick(msg) },
+                            onFileClick = { handleFileClick(msg) },
+                            onImageClick = { handleImageClick(msg) },
+                            onVoiceClick = { handleVoiceClick(msg) }
+                        )
+                    }
                 }
                 item { Spacer(modifier = Modifier.height(6.dp)) }
             }
@@ -913,17 +1077,47 @@ fun ChatScreen(
     }
 }
 
-/** 单条消息气泡行（翡翠绿/白底微直角气泡 + 左右圆角彩色头像） */
+/** 居中时间分组条（相邻消息间隔超过 5 分钟时显示） */
+@Composable
+private fun ChatTimeDivider(timestampSec: Int) {
+    val label = remember(timestampSec) { formatChatTimeDivider(timestampSec) }
+    if (label.isEmpty()) return
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            color = EmKitColors.Muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(EmKitColors.Line.copy(alpha = 0.55f))
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** 单条消息气泡行（支持富媒体卡片、微信风语音/视频/文件/纯净图片与自定义消息渲染器） */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(
     message: Message,
     senderName: String,
     showSenderName: Boolean,
+    downloadProgress: Int?,
+    isVoicePlaying: Boolean,
     onLongPress: () -> Unit,
     onAvatarClick: () -> Unit,
     onRetry: () -> Unit,
-    onLocationClick: () -> Unit
+    onLocationClick: () -> Unit,
+    onVideoClick: () -> Unit,
+    onFileClick: () -> Unit,
+    onImageClick: () -> Unit,
+    onVoiceClick: () -> Unit
 ) {
     val isSelf = message.direction == MessageDirection.SEND
     val bubbleColor = if (isSelf) EmKitColors.Brand else EmKitColors.Surface
@@ -980,95 +1174,104 @@ private fun MessageRow(
                 // 若注册了全局自定义消息渲染器，优先使用
                 val customRenderer = EmKit.getMessageRenderer(message.type.value)
                 if (customRenderer != null) {
-                    Box(modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress)) {
+                    Box(
+                        modifier = Modifier.combinedClickable(
+                            onClick = {
+                                if (message.type == MessageType.LOCATION) onLocationClick()
+                            },
+                            onLongClick = onLongPress
+                        )
+                    ) {
                         customRenderer(message)
                     }
                 } else {
-                    Surface(
-                        color = bubbleColor,
-                        shape = bubbleShape,
-                        border = bubbleBorder,
-                        modifier = Modifier
-                            .widthIn(max = 260.dp)
-                            .combinedClickable(
-                                onClick = {
-                                    if (message.type == MessageType.LOCATION) onLocationClick()
-                                },
-                                onLongClick = onLongPress
-                            )
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                            when (message.type) {
-                                MessageType.TEXT -> Text(
-                                    text = message.text.orEmpty(),
-                                    color = textColor,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp
-                                )
-                                MessageType.IMAGE -> {
-                                    val localPath = message.attachment?.localPath
-                                    val bitmap = remember(localPath) {
-                                        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
-                                            decodeSampledBitmap(localPath, 480)
-                                        } else null
-                                    }
-                                    if (bitmap != null) {
-                                        Image(
-                                            bitmap = bitmap.asImageBitmap(),
-                                            contentDescription = message.attachment?.fileName ?: "图片",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 160.dp, height = 120.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                    when (message.type) {
+                        // 纯净圆角图片气泡：无外层多余绿/白框
+                        MessageType.IMAGE -> ImageMessageBubble(
+                            message = message,
+                            onClick = onImageClick,
+                            onLongPress = onLongPress
+                        )
+                        // 微信风视频三态气泡：封面 + 渐变 + 时长 + 中央播放/下载/环形进度
+                        MessageType.VIDEO -> VideoMessageBubble(
+                            message = message,
+                            isSelf = isSelf,
+                            downloadProgress = downloadProgress,
+                            onClick = onVideoClick,
+                            onLongPress = onLongPress
+                        )
+                        // 微信风纯白圆角文件卡片：2 行文件名 + 大小/状态/进度条 + 扩展名文档图标
+                        MessageType.FILE -> FileMessageBubble(
+                            message = message,
+                            isSelf = isSelf,
+                            downloadProgress = downloadProgress,
+                            onClick = onFileClick,
+                            onLongPress = onLongPress
+                        )
+                        // 微信风语音条：弹性宽度 + Canvas 三道声波弧线律动动画 + 秒数
+                        MessageType.VOICE -> VoiceMessageBubble(
+                            message = message,
+                            isSelf = isSelf,
+                            bubbleColor = bubbleColor,
+                            textColor = textColor,
+                            bubbleShape = bubbleShape,
+                            bubbleBorder = bubbleBorder,
+                            isPlaying = isVoicePlaying,
+                            isDownloading = downloadProgress != null,
+                            onClick = onVoiceClick,
+                            onLongPress = onLongPress
+                        )
+                        // 文本 / 位置默认样式 / 名片：沿用标准翡翠绿/白底微直角气泡
+                        MessageType.TEXT, MessageType.LOCATION, MessageType.USER_CARD -> {
+                            Surface(
+                                color = bubbleColor,
+                                shape = bubbleShape,
+                                border = bubbleBorder,
+                                modifier = Modifier
+                                    .widthIn(max = 260.dp)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (message.type == MessageType.LOCATION) onLocationClick()
+                                        },
+                                        onLongClick = onLongPress
+                                    )
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                    when (message.type) {
+                                        MessageType.TEXT -> Text(
+                                            text = message.text.orEmpty(),
+                                            color = textColor,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp
                                         )
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        MessageType.LOCATION -> {
+                                            Text(
+                                                text = "[位置] ${message.location?.name ?: "共享位置"}",
+                                                color = textColor,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            message.location?.address?.let {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(text = it, color = textColor.copy(alpha = 0.85f), fontSize = 12.sp)
+                                            }
+                                        }
+                                        MessageType.USER_CARD -> {
+                                            Text(
+                                                text = "个人名片",
+                                                color = textColor.copy(alpha = 0.8f),
+                                                fontSize = 11.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = message.card?.nickname ?: message.card?.userId.orEmpty(),
+                                                color = textColor,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        else -> Unit
                                     }
-                                    Text(
-                                        text = "[图片] ${message.attachment?.fileName ?: "image.jpg"}",
-                                        color = textColor,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                MessageType.VOICE -> Text(
-                                    text = "[语音] ${((message.attachment?.durationMs ?: 1000) / 1000).coerceAtLeast(1)}s",
-                                    color = textColor,
-                                    fontSize = 14.sp
-                                )
-                                MessageType.VIDEO -> Text(
-                                    text = "[视频] ${message.attachment?.fileName.orEmpty()}",
-                                    color = textColor,
-                                    fontSize = 14.sp
-                                )
-                                MessageType.FILE -> Text(
-                                    text = "[文件] ${message.attachment?.fileName ?: "未知文件"}",
-                                    color = textColor,
-                                    fontSize = 14.sp
-                                )
-                                MessageType.LOCATION -> {
-                                    Text(
-                                        text = "[位置] ${message.location?.name ?: "共享位置"}",
-                                        color = textColor,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    message.location?.address?.let {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(text = it, color = textColor.copy(alpha = 0.85f), fontSize = 12.sp)
-                                    }
-                                }
-                                MessageType.USER_CARD -> {
-                                    Text(
-                                        text = "个人名片",
-                                        color = textColor.copy(alpha = 0.8f),
-                                        fontSize = 11.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = message.card?.nickname ?: message.card?.userId.orEmpty(),
-                                        color = textColor,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
                                 }
                             }
                         }
@@ -1076,20 +1279,22 @@ private fun MessageRow(
                 }
             }
 
-            // 状态区域与气泡下方插槽
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 3.dp)
-            ) {
-                Text(
-                    text = buildString {
-                        append(formatEpochSeconds(message.timestamp))
-                        if (isSelf && message.status == MessageStatus.SENDING) append(" · 发送中")
-                    },
-                    fontSize = 10.sp,
-                    color = EmKitColors.Muted
-                )
-                EmKit.getSlot(SlotIds.MESSAGE_STATUS)?.invoke(message)
+            // 发送中状态提示与状态/底部插槽（已移除每条气泡下的重复时间戳）
+            val statusSlot = EmKit.getSlot(SlotIds.MESSAGE_STATUS)
+            if ((isSelf && message.status == MessageStatus.SENDING) || statusSlot != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 3.dp)
+                ) {
+                    if (isSelf && message.status == MessageStatus.SENDING) {
+                        Text(
+                            text = "发送中...",
+                            fontSize = 10.sp,
+                            color = EmKitColors.Muted
+                        )
+                    }
+                    statusSlot?.invoke(message)
+                }
             }
             EmKit.getSlot(SlotIds.MESSAGE_BUBBLE_BOTTOM)?.invoke(message)
         }
@@ -1097,6 +1302,475 @@ private fun MessageRow(
         if (isSelf) {
             Spacer(modifier = Modifier.width(8.dp))
             EmAvatar(label = senderName.ifEmpty { "我" }, size = 36.dp)
+        }
+    }
+}
+
+/**
+ * 纯净圆角图片气泡：无外层绿/白框，优先加载本地原图，其次异步加载远程缩略图/原图。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ImageMessageBubble(
+    message: Message,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val att = message.attachment
+    val bitmap = rememberAsyncBitmap(
+        cacheKey = "img:${message.messageId}:${att?.localPath}:${att?.thumbnailUrl}:${att?.remoteUrl}",
+        localPath = att?.localPath,
+        remoteUrl = att?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: att?.remoteUrl,
+        videoFallbackPath = null
+    )
+    Box(
+        modifier = Modifier
+            .size(width = 186.dp, height = 146.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(EmKitColors.BrandSoft)
+            .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = att?.fileName ?: "图片",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = "图片加载中",
+                fontSize = 12.sp,
+                color = EmKitColors.Muted
+            )
+        }
+    }
+}
+
+/**
+ * 微信风视频三态气泡：
+ * - 圆角视频封面缩略图 + 底部渐变 + 右下角格式化时长 `M:SS`；
+ * - 发送方或本地已有视频：中央白色播放按钮（点击拉起系统播放器）；
+ * - 接收方未下载：中央白色下载按钮；
+ * - 下载中：环形进度条 + 中央百分比数字，完成后自动切换播放态。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoMessageBubble(
+    message: Message,
+    isSelf: Boolean,
+    downloadProgress: Int?,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val att = message.attachment
+    val localPath = att?.localPath
+    val hasLocalVideo = !localPath.isNullOrBlank() && File(localPath).exists()
+    // 发送方或本地已存在视频文件均直接进入可播放态
+    val isReadyToPlay = isSelf || hasLocalVideo
+    val durationLabel = remember(att?.durationMs) { formatDurationMmSs(att?.durationMs) }
+
+    // 封面来源：优先本地封面路径或远程缩略图 URL，兜底从本地视频抽首帧
+    val thumbLocal = att?.thumbnailUrl?.takeIf { !it.startsWith("http://") && !it.startsWith("https://") }
+    val thumbRemote = att?.thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    val coverBitmap = rememberAsyncBitmap(
+        cacheKey = "vid:${message.messageId}:$thumbLocal:$thumbRemote:$localPath",
+        localPath = thumbLocal,
+        remoteUrl = thumbRemote,
+        videoFallbackPath = if (hasLocalVideo) localPath else null
+    )
+
+    Box(
+        modifier = Modifier
+            .size(width = 196.dp, height = 152.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1C2422))
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    ) {
+        // 视频封面图层
+        if (coverBitmap != null) {
+            Image(
+                bitmap = coverBitmap.asImageBitmap(),
+                contentDescription = att?.fileName ?: "视频封面",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // 底部半透明渐变遮罩，保证右下角时长可读性
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.55f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.58f)
+                    )
+                )
+        )
+
+        // 中央 48dp 三态圆形指示按钮
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.40f))
+                .then(
+                    if (downloadProgress == null) {
+                        Modifier.border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                // 状态 1：下载中 -> 环形进度条 + 百分比
+                downloadProgress != null -> {
+                    val pct = downloadProgress.coerceIn(0, 100)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 2.8.dp.toPx()
+                        val inset = strokePx / 2f + 1.dp.toPx()
+                        val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                        val topLeft = Offset(inset, inset)
+                        // 底层半透明轨道
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.28f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx)
+                        )
+                        // 实时进度弧线
+                        drawArc(
+                            color = Color.White,
+                            startAngle = -90f,
+                            sweepAngle = 360f * (pct / 100f),
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        text = "$pct%",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                // 状态 2：已就绪 -> 中央白色实心播放三角
+                isReadyToPlay -> {
+                    Canvas(modifier = Modifier.size(18.dp)) {
+                        val path = Path().apply {
+                            moveTo(size.width * 0.26f, size.height * 0.14f)
+                            lineTo(size.width * 0.88f, size.height * 0.50f)
+                            lineTo(size.width * 0.26f, size.height * 0.86f)
+                            close()
+                        }
+                        drawPath(path = path, color = Color.White)
+                    }
+                }
+                // 状态 3：接收方未下载 -> 中央白色向下下载箭头
+                else -> {
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        val stroke = 2.dp.toPx()
+                        val cx = size.width / 2f
+                        // 竖杆
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(cx, size.height * 0.16f),
+                            end = Offset(cx, size.height * 0.68f),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round
+                        )
+                        // 左右箭头翼
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(size.width * 0.28f, size.height * 0.48f),
+                            end = Offset(cx, size.height * 0.70f),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(size.width * 0.72f, size.height * 0.48f),
+                            end = Offset(cx, size.height * 0.70f),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round
+                        )
+                        // 底部托盘横线
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(size.width * 0.22f, size.height * 0.85f),
+                            end = Offset(size.width * 0.78f, size.height * 0.85f),
+                            strokeWidth = stroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+        }
+
+        // 右下角格式化视频时长 M:SS
+        Text(
+            text = durationLabel,
+            color = Color.White,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 8.dp, bottom = 6.dp)
+        )
+    }
+}
+
+/** 根据文件扩展名返回文档徽标短文本与配色 */
+private fun resolveFileBadgeStyle(fileName: String): Pair<String, Color> {
+    val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+    return when (ext) {
+        "pdf" -> "PDF" to Color(0xFFD94848)
+        "doc", "docx" -> "DOC" to Color(0xFF2B6CB0)
+        "xls", "xlsx", "csv" -> "XLS" to Color(0xFF2F855A)
+        "ppt", "pptx" -> "PPT" to Color(0xFFDD6B20)
+        "zip", "rar", "7z", "tar", "gz" -> "ZIP" to EmKitColors.Amber
+        "mp3", "m4a", "wav", "aac" -> "AUD" to EmKitColors.Indigo
+        "md", "txt", "json", "kt", "swift", "ts", "js", "xml" -> ext.uppercase(Locale.US).take(3) to EmKitColors.Teal
+        else -> (ext.uppercase(Locale.US).take(3).ifEmpty { "DOC" }) to EmKitColors.Brand
+    }
+}
+
+/**
+ * 微信风纯白圆角文件卡片：
+ * 左侧 2 行文件名 + 格式化大小 + 下载状态/进度条，右侧按扩展名着色的文档图标。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileMessageBubble(
+    message: Message,
+    isSelf: Boolean,
+    downloadProgress: Int?,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val att = message.attachment
+    val fileName = att?.fileName?.takeIf { it.isNotBlank() } ?: "未知文件"
+    val localPath = att?.localPath
+    val isDownloaded = isSelf || (!localPath.isNullOrBlank() && File(localPath).exists())
+    val sizeText = remember(att?.sizeBytes) { formatFileSize(att?.sizeBytes) }
+    val statusText = when {
+        downloadProgress != null -> "下载中 ${downloadProgress.coerceIn(0, 100)}%"
+        isDownloaded -> "已下载"
+        else -> "点击下载"
+    }
+    val (extLabel, badgeColor) = remember(fileName) { resolveFileBadgeStyle(fileName) }
+
+    Surface(
+        color = EmKitColors.Surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.8.dp, EmKitColors.Line),
+        modifier = Modifier
+            .width(236.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = fileName,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EmKitColors.Ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 19.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "$sizeText · $statusText",
+                    fontSize = 11.5.sp,
+                    color = EmKitColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (downloadProgress != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0, 100) / 100f },
+                        color = EmKitColors.Brand,
+                        trackColor = EmKitColors.Line,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            // 右侧按扩展名着色的文档图标盒
+            Box(
+                modifier = Modifier
+                    .size(width = 42.dp, height = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = extLabel,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 微信风语音条气泡：
+ * 宽度随秒数弹性伸展 + Canvas 三道声波弧线（播放期间 1→2→3 逐级律动动画）+ 秒数 `3"`。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VoiceMessageBubble(
+    message: Message,
+    isSelf: Boolean,
+    bubbleColor: Color,
+    textColor: Color,
+    bubbleShape: RoundedCornerShape,
+    bubbleBorder: BorderStroke?,
+    isPlaying: Boolean,
+    isDownloading: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val durationSec = ((message.attachment?.durationMs ?: 1000) / 1000).coerceAtLeast(1)
+    // 宽度随秒数弹性伸展（最小 92dp，最大 220dp）
+    val bubbleWidth = (86f + durationSec.coerceAtMost(60) * 2.4f).coerceIn(92f, 220f).dp
+    val waveColor = if (isSelf) Color.White else EmKitColors.Brand
+
+    Surface(
+        color = bubbleColor,
+        shape = bubbleShape,
+        border = bubbleBorder,
+        modifier = Modifier
+            .width(bubbleWidth)
+            .height(40.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start
+        ) {
+            if (isSelf) {
+                Text(
+                    text = if (isDownloading) "..." else "$durationSec\"",
+                    color = textColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                VoiceWaveIndicator(
+                    isSelf = true,
+                    color = waveColor,
+                    isPlaying = isPlaying
+                )
+            } else {
+                VoiceWaveIndicator(
+                    isSelf = false,
+                    color = waveColor,
+                    isPlaying = isPlaying
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isDownloading) "..." else "$durationSec\"",
+                    color = textColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Canvas 绘制的三道声波弧线指示器：
+ * 未播放时静态展示全部 3 道弧线；播放期间以 320ms 步进 1→2→3 逐级律动。
+ */
+@Composable
+private fun VoiceWaveIndicator(
+    isSelf: Boolean,
+    color: Color,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var activeLevel by remember(isPlaying) { mutableIntStateOf(if (isPlaying) 1 else 3) }
+
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            activeLevel = 3
+            return@LaunchedEffect
+        }
+        var phase = 1
+        while (true) {
+            activeLevel = phase
+            delay(320)
+            phase = if (phase >= 3) 1 else phase + 1
+        }
+    }
+
+    Canvas(modifier = modifier.size(18.dp)) {
+        val strokeWidth = 1.8.dp.toPx()
+        val cy = size.height / 2f
+        // 发送方声波从右向左扩散，接收方声波从左向右扩散
+        val originX = if (isSelf) size.width * 0.86f else size.width * 0.14f
+        val startAngle = if (isSelf) 138f else -42f
+        val sweepAngle = 84f
+
+        // 第 1 道（内侧圆点/小弧）
+        if (activeLevel >= 1) {
+            drawCircle(
+                color = color,
+                radius = 1.8.dp.toPx(),
+                center = Offset(originX, cy)
+            )
+        }
+        // 第 2 道（中弧）
+        if (activeLevel >= 2) {
+            val r2 = size.width * 0.34f
+            drawArc(
+                color = color,
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(originX - r2, cy - r2),
+                size = Size(r2 * 2f, r2 * 2f),
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+        // 第 3 道（外弧）
+        if (activeLevel >= 3) {
+            val r3 = size.width * 0.62f
+            drawArc(
+                color = color,
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(originX - r3, cy - r3),
+                size = Size(r3 * 2f, r3 * 2f),
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
         }
     }
 }
@@ -1411,5 +2085,99 @@ private fun decodeSampledBitmap(path: String, maxPx: Int): Bitmap? {
         BitmapFactory.decodeFile(path, decodeOpts)
     } catch (_: Exception) {
         null
+    }
+}
+
+/** 异步加载并缓存本地/远程图片或本地视频首帧 */
+@Composable
+private fun rememberAsyncBitmap(
+    cacheKey: String,
+    localPath: String?,
+    remoteUrl: String?,
+    videoFallbackPath: String?
+): Bitmap? {
+    var bitmap by remember(cacheKey) { mutableStateOf(MediaBitmapCache.get(cacheKey)) }
+    LaunchedEffect(cacheKey) {
+        if (bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            loadMediaBitmap(localPath, remoteUrl, videoFallbackPath)
+        }
+        if (loaded != null) {
+            MediaBitmapCache.put(cacheKey, loaded)
+            bitmap = loaded
+        }
+    }
+    return bitmap
+}
+
+/** 在后台线程依次尝试本地图片 -> 远程 URL -> 本地视频首帧解码 */
+private fun loadMediaBitmap(
+    localPath: String?,
+    remoteUrl: String?,
+    videoFallbackPath: String?
+): Bitmap? {
+    if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+        decodeSampledBitmap(localPath, 480)?.let { return it }
+    }
+    if (!remoteUrl.isNullOrBlank() && (remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://"))) {
+        try {
+            val conn = (URL(remoteUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+            }
+            conn.inputStream.use { stream ->
+                val bytes = stream.readBytes()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 480 || bounds.outHeight / sample > 480) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.let { return it }
+            }
+        } catch (_: Exception) {
+            // 忽略网络拉取异常，继续尝试兜底方案
+        }
+    }
+    if (!videoFallbackPath.isNullOrBlank() && File(videoFallbackPath).exists()) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(videoFallbackPath)
+            retriever.getFrameAtTime(0)?.let { return it }
+        } catch (_: Exception) {
+            // 忽略抽帧异常
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+    return null
+}
+
+/** 根据文件名推断 MIME 类型 */
+private fun guessMimeType(fileNameOrPath: String): String {
+    val ext = fileNameOrPath.substringAfterLast('.', "").lowercase(Locale.US)
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+}
+
+/** 通过内置 FileProvider 拉起系统播放器或文档查看器打开本地附件 */
+private fun openLocalFileWithSystem(context: Context, localPath: String, mimeType: String) {
+    val file = File(localPath)
+    if (!file.exists()) {
+        EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "本地文件不存在"))
+        return
+    }
+    try {
+        val authority = "${context.packageName}.emkit.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "暂无可打开此文件的系统应用"))
     }
 }

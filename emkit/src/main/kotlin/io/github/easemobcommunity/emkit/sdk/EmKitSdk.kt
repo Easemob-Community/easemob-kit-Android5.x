@@ -196,6 +196,44 @@ object EmKitSdk {
         DataLayer.upsertUsers(users)
     }
 
+    /**
+     * 下载指定消息的附件并返回本地文件路径，支持 0..100 实时进度回调。
+     * 下载完成后自动回写 DataLayer 刷新对应会话窗口，驱动气泡切换至可播放/可预览状态。
+     */
+    suspend fun downloadAttachment(
+        messageId: String,
+        onProgress: ((Int) -> Unit)? = null
+    ): String {
+        val emClient = client ?: throw IllegalStateException("EmKitSdk 尚未完成 setup")
+        val sdkMsg = emClient.chatManager().getMessage(messageId)
+            ?: throw IllegalArgumentException("未找到带附件的消息: $messageId")
+
+        // 使用 EMCallBack 接收实时下载进度与完成状态
+        suspendCoroutine<Unit> { cont ->
+            emClient.chatManager().downloadAttachment(sdkMsg, object : EMCallBack {
+                override fun onSuccess() = cont.resume(Unit)
+
+                override fun onError(code: Int, error: String?) =
+                    cont.resumeWithException(RuntimeException("附件下载失败 $code: $error"))
+
+                override fun onProgress(progress: Int, status: String?) {
+                    onProgress?.invoke(progress.coerceIn(0, 100))
+                }
+            })
+        }
+
+        // 重新映射 SDK 消息并幂等更新数据层，保证 attachment.localPath 立即生效
+        val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+            ConversationType.GROUP
+        } else {
+            ConversationType.SINGLE
+        }
+        val updated = sdkMsg.toKitMessage(convType)
+        DataLayer.upsertMessage(updated)
+        val fileBody = sdkMsg.body as? com.hyphenate.chat.EMFileMessageBody
+        return fileBody?.localUrl ?: updated.attachment?.localPath.orEmpty()
+    }
+
     /** 彻底拆除 SDK 绑定与内存数据（主要用于测试清理） */
     fun teardown() {
         client?.let { c ->
@@ -446,11 +484,8 @@ object EmKitSdk {
         }
 
         EmKit.register(Ops.messageDownloadAttachment) { input: MessageDownloadAttachmentInput, _: OpContext ->
-            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
-                ?: throw IllegalArgumentException("未找到带附件的消息: ${input.messageId}")
-            awaitCallback { cb -> emClient.chatManager().downloadAttachment(sdkMsg, cb) }
-            val fileBody = sdkMsg.body as? com.hyphenate.chat.EMFileMessageBody
-            MessageDownloadAttachmentOutput(localPath = fileBody?.localUrl ?: "")
+            val localPath = downloadAttachment(input.messageId)
+            MessageDownloadAttachmentOutput(localPath = localPath)
         }
     }
 

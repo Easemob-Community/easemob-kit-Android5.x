@@ -378,10 +378,12 @@ fun EMMessage.toKitMessage(convType: ConversationType, overrideLocalId: String? 
         EMMessage.Type.IMAGE -> {
             kitType = MessageType.IMAGE
             val img = body as? EMImageMessageBody
+            // 优先使用远程缩略图地址，若为空则回退至本地缩略图路径
+            val thumbSource = img?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: img?.thumbnailLocalPath()
             attachment = Attachment(
                 remoteUrl = img?.remoteUrl,
                 localPath = img?.localUrl,
-                thumbnailUrl = img?.thumbnailUrl,
+                thumbnailUrl = thumbSource,
                 fileName = img?.fileName,
                 sizeBytes = img?.fileSize?.toInt(),
                 width = img?.width,
@@ -402,10 +404,12 @@ fun EMMessage.toKitMessage(convType: ConversationType, overrideLocalId: String? 
         EMMessage.Type.VIDEO -> {
             kitType = MessageType.VIDEO
             val video = body as? EMVideoMessageBody
+            // 优先保留远程缩略图 URL，若本地尚未回填远程地址则回退本地封面路径
+            val thumbSource = video?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: video?.localThumb
             attachment = Attachment(
                 remoteUrl = video?.remoteUrl,
                 localPath = video?.localUrl,
-                thumbnailUrl = video?.thumbnailUrl,
+                thumbnailUrl = thumbSource,
                 fileName = video?.fileName,
                 sizeBytes = video?.videoFileLength?.toInt(),
                 width = video?.thumbnailWidth,
