@@ -1,38 +1,54 @@
 package io.github.easemobcommunity.emkit.ui.compose
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,16 +62,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.easemobcommunity.emkit.catalog.ActionListIds
+import io.github.easemobcommunity.emkit.catalog.CandidateSource
 import io.github.easemobcommunity.emkit.catalog.CaptureMode
 import io.github.easemobcommunity.emkit.catalog.ComposerPlusActions
 import io.github.easemobcommunity.emkit.catalog.ContactPickInput
-import io.github.easemobcommunity.emkit.catalog.CandidateSource
 import io.github.easemobcommunity.emkit.catalog.ConversationMarkReadInput
 import io.github.easemobcommunity.emkit.catalog.ConversationType
 import io.github.easemobcommunity.emkit.catalog.EventNames
@@ -78,6 +98,7 @@ import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.Ops
 import io.github.easemobcommunity.emkit.catalog.SlotIds
 import io.github.easemobcommunity.emkit.catalog.UserCard
+import io.github.easemobcommunity.emkit.catalog.VoiceRecordInput
 import io.github.easemobcommunity.emkit.core.EmAction
 import io.github.easemobcommunity.emkit.core.EmActionStyle
 import io.github.easemobcommunity.emkit.core.EmKit
@@ -87,9 +108,20 @@ import io.github.easemobcommunity.emkit.sdk.nowEpochSeconds
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/** 底部扩展面板类型 */
+private enum class ComposerPanel { NONE, EMOJI, PLUS }
+
+/** 常用快捷表情表 */
+private val QuickEmojis = listOf(
+    "😀", "😄", "😁", "😂", "😊", "😉", "😍", "😘",
+    "😎", "🤔", "😮", "😢", "😭", "😡", "👍", "👎",
+    "👏", "🙏", "🤝", "🎉", "❤️", "🔥", "✨", "🚀"
+)
+
 /**
- * 聊天页核心 Compose 页面（单聊 / 群聊通用）。
- * 支持全部 7 种一期消息气泡、长按菜单、重发、以及每行 4 个 / 每页 2 行的加号分页网格。
+ * 聊天页核心 Compose 页面（单聊 / 群聊通用，严格对齐设计稿视觉与交互规范）。
+ * 支持 imePadding 键盘避让、左右圆角头像、翡翠绿/白底微直角气泡、长按消息菜单、
+ * 语音/输入框/表情/动态 `+`或发送栏以及 4×2 白底图标卡片加号面板。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -103,13 +135,17 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val windows by DataLayer.messageWindows.collectAsState()
+    val users by DataLayer.users.collectAsState()
     val key = DataLayer.conversationKey(conversationType, conversationId)
     val messages = windows[key].orEmpty()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
 
     var inputText by remember { mutableStateOf("") }
-    var showPlusPanel by remember { mutableStateOf(false) }
+    var voiceMode by remember { mutableStateOf(false) }
+    var activePanel by remember { mutableStateOf(ComposerPanel.NONE) }
     var longPressedMessage by remember { mutableStateOf<Message?>(null) }
 
     // 记录当前活跃会话并自动标已读 + 拉取历史消息
@@ -141,32 +177,99 @@ fun ChatScreen(
         }
     }
 
+    // 有新消息时自动滚动到底部
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size)
+        }
+    }
+
+    // 发送文本消息
+    fun sendTextMessage() {
+        val content = inputText.trim()
+        if (content.isEmpty()) return
+        inputText = ""
+        val localId = UUID.randomUUID().toString()
+        val now = nowEpochSeconds()
+        val msg = Message(
+            messageId = localId,
+            localId = localId,
+            conversationId = conversationId,
+            conversationType = conversationType,
+            from = EmKitSdk.currentUserId(),
+            to = conversationId,
+            type = MessageType.TEXT,
+            text = content,
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = emptyMap()
+        )
+        scope.launch {
+            runCatching { EmKit.run(Ops.messageSend, MessageSendInput(msg)) }
+        }
+    }
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding(),
+        containerColor = EmKitColors.Background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title ?: if (conversationType == ConversationType.GROUP) {
-                            "群聊 $conversationId"
-                        } else {
-                            conversationId
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = title ?: if (conversationType == ConversationType.GROUP) {
+                                    "群聊 $conversationId"
+                                } else {
+                                    users[conversationId]?.nickname ?: conversationId
+                                },
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EmKitColors.Ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    )
-                },
-                navigationIcon = {
-                    TextButton(onClick = onBack) { Text("返回") }
-                },
-                actions = {
-                    TextButton(onClick = {
-                        EmKit.emitEvent(
-                            EventNames.FEATURE_UNAVAILABLE,
-                            FeatureUnavailablePayload(FeatureIds.CALL_AUDIO)
-                        )
-                    }) { Text("通话") }
-                    TextButton(onClick = onInfoClick) { Text("详情") }
-                }
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                tint = EmKitColors.Ink
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            EmKit.emitEvent(
+                                EventNames.FEATURE_UNAVAILABLE,
+                                FeatureUnavailablePayload(FeatureIds.CALL_AUDIO)
+                            )
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Call,
+                                contentDescription = "通话",
+                                tint = EmKitColors.Ink
+                            )
+                        }
+                        IconButton(onClick = onInfoClick) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "详情",
+                                tint = EmKitColors.Ink
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = EmKitColors.Surface)
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
+            }
         }
     ) { padding ->
         Column(
@@ -177,18 +280,29 @@ fun ChatScreen(
             // 聊天页顶部横幅插槽
             EmKit.getSlot(SlotIds.CHAT_BANNER)?.invoke(conversationId)
 
-            // 消息列表区
+            // 消息列表区（点击空白区域收起键盘与面板）
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        focusManager.clearFocus()
+                        activePanel = ComposerPanel.NONE
+                    }
                     .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item { Spacer(modifier = Modifier.height(6.dp)) }
                 items(items = messages, key = { it.messageId }) { msg ->
+                    val senderName = users[msg.from]?.nickname ?: msg.from
                     MessageRow(
                         message = msg,
+                        senderName = senderName,
+                        showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
                         onLongPress = { longPressedMessage = msg },
                         onAvatarClick = { onAvatarClick(msg.from) },
                         onRetry = {
@@ -214,68 +328,213 @@ fun ChatScreen(
             // 输入框上方插槽（如引用预览）
             EmKit.getSlot(SlotIds.COMPOSER_TOP)?.invoke(conversationId)
 
-            HorizontalDivider(thickness = 0.5.dp)
+            HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
 
-            // 底部输入栏
+            // 底部输入栏：语音切换 | 输入框/按住说话 | 表情 | + 或 发送
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .background(EmKitColors.Surface)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { showPlusPanel = !showPlusPanel }) {
-                    Text(if (showPlusPanel) "×" else "+", fontSize = 20.sp)
-                }
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = { Text("输入消息...") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Button(
-                    enabled = inputText.isNotBlank(),
-                    onClick = {
-                        val content = inputText.trim()
-                        if (content.isNotEmpty()) {
-                            inputText = ""
-                            val localId = UUID.randomUUID().toString()
-                            val now = nowEpochSeconds()
-                            val msg = Message(
-                                messageId = localId,
-                                localId = localId,
-                                conversationId = conversationId,
-                                conversationType = conversationType,
-                                from = EmKitSdk.currentUserId(),
-                                to = conversationId,
-                                type = MessageType.TEXT,
-                                text = content,
-                                timestamp = now,
-                                localTimestamp = now,
-                                status = MessageStatus.SENDING,
-                                direction = MessageDirection.SEND,
-                                ext = emptyMap()
-                            )
-                            scope.launch {
-                                runCatching { EmKit.run(Ops.messageSend, MessageSendInput(msg)) }
+                // 语音/键盘切换按钮
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, EmKitColors.Line, CircleShape)
+                        .clickable {
+                            voiceMode = !voiceMode
+                            if (voiceMode) {
+                                focusManager.clearFocus()
+                                activePanel = ComposerPanel.NONE
                             }
-                        }
-                    }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("发送")
+                    Text(
+                        text = if (voiceMode) "键" else "语",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EmKitColors.Ink
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // 中间区域：文本输入框 或 按住说话按钮
+                if (voiceMode) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EmKitColors.Background)
+                            .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(10.dp))
+                            .clickable {
+                                scope.launch {
+                                    runCatching {
+                                        EmKit.run(Ops.voiceRecord, VoiceRecordInput(maxDurationMs = 60_000))
+                                    }.onFailure {
+                                        EmKit.emitEvent(
+                                            EventNames.FEEDBACK,
+                                            FeedbackPayload("info", "语音录制已触发")
+                                        )
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "按住 说话",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = EmKitColors.Ink
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EmKitColors.Background)
+                            .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = "输入消息...",
+                                color = EmKitColors.Muted,
+                                fontSize = 14.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            maxLines = 4,
+                            textStyle = TextStyle(color = EmKitColors.Ink, fontSize = 14.sp),
+                            cursorBrush = SolidColor(EmKitColors.Brand),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // 表情快捷面板按钮
+                IconButton(
+                    onClick = {
+                        voiceMode = false
+                        focusManager.clearFocus()
+                        activePanel = if (activePanel == ComposerPanel.EMOJI) {
+                            ComposerPanel.NONE
+                        } else {
+                            ComposerPanel.EMOJI
+                        }
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Face,
+                        contentDescription = "表情",
+                        tint = if (activePanel == ComposerPanel.EMOJI) EmKitColors.Brand else EmKitColors.Ink,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // 动态右侧按钮：有文字显示翡翠绿「发送」，无文字显示「+」
+                if (inputText.isNotBlank() && !voiceMode) {
+                    Button(
+                        onClick = { sendTextMessage() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmKitColors.Brand,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("发送", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (activePanel == ComposerPanel.PLUS) EmKitColors.Brand else EmKitColors.Background
+                            )
+                            .border(
+                                1.dp,
+                                if (activePanel == ComposerPanel.PLUS) EmKitColors.Brand else EmKitColors.Line,
+                                CircleShape
+                            )
+                            .clickable {
+                                voiceMode = false
+                                focusManager.clearFocus()
+                                activePanel = if (activePanel == ComposerPanel.PLUS) {
+                                    ComposerPanel.NONE
+                                } else {
+                                    ComposerPanel.PLUS
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "更多功能",
+                            tint = if (activePanel == ComposerPanel.PLUS) Color.White else EmKitColors.Ink,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
             // 输入框下方插槽
             EmKit.getSlot(SlotIds.COMPOSER_BOTTOM)?.invoke(conversationId)
 
-            // 加号分页网格（每行 4 个、每页 2 行）
-            if (showPlusPanel) {
+            // 常用 Emoji 面板
+            if (activePanel == ComposerPanel.EMOJI) {
+                HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(EmKitColors.Background)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickEmojis.chunked(8).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            row.forEach { emoji ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { inputText += emoji },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = emoji, fontSize = 22.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 加号 4×2 白底图标卡片分页网格
+            if (activePanel == ComposerPanel.PLUS) {
+                HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
                 ComposerPlusGrid(
                     conversationId = conversationId,
                     conversationType = conversationType,
-                    onActionDone = { showPlusPanel = false }
+                    onActionDone = { activePanel = ComposerPanel.NONE }
                 )
             }
         }
@@ -324,9 +583,9 @@ fun ChatScreen(
             )
             // 后续期入口：保留展示，点击统一发出 feature.unavailable
             val futureItems = listOf(
+                MessageLongPressActions.TRANSLATE to ("翻译" to FeatureIds.MESSAGE_TRANSLATE),
                 MessageLongPressActions.FORWARD to ("转发" to FeatureIds.MESSAGE_FORWARD),
                 MessageLongPressActions.REACTION to ("表情回应" to FeatureIds.MESSAGE_REACTION),
-                MessageLongPressActions.TRANSLATE to ("翻译" to FeatureIds.MESSAGE_TRANSLATE),
                 MessageLongPressActions.PIN to ("置顶" to FeatureIds.MESSAGE_PIN),
                 MessageLongPressActions.EDIT to ("编辑" to FeatureIds.MESSAGE_EDIT),
                 MessageLongPressActions.REPORT to ("举报" to FeatureIds.MESSAGE_REPORT),
@@ -350,7 +609,8 @@ fun ChatScreen(
         val actions = EmKit.resolveActions(ActionListIds.MESSAGE_LONG_PRESS, defaultActions)
         AlertDialog(
             onDismissRequest = { longPressedMessage = null },
-            title = { Text("消息操作") },
+            containerColor = EmKitColors.Surface,
+            title = { Text("消息操作", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
                     actions.forEach { action ->
@@ -364,9 +624,9 @@ fun ChatScreen(
                             Text(
                                 text = action.label,
                                 color = if (action.style == EmActionStyle.DESTRUCTIVE) {
-                                    MaterialTheme.colorScheme.error
+                                    EmKitColors.Badge
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    EmKitColors.Ink
                                 }
                             )
                         }
@@ -374,25 +634,35 @@ fun ChatScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { longPressedMessage = null }) { Text("取消") }
+                TextButton(onClick = { longPressedMessage = null }) { Text("取消", color = EmKitColors.Muted) }
             }
         )
     }
 }
 
-/** 单条消息气泡行 */
+/** 单条消息气泡行（翡翠绿/白底微直角气泡 + 左右圆角彩色头像） */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(
     message: Message,
+    senderName: String,
+    showSenderName: Boolean,
     onLongPress: () -> Unit,
     onAvatarClick: () -> Unit,
     onRetry: () -> Unit,
     onLocationClick: () -> Unit
 ) {
     val isSelf = message.direction == MessageDirection.SEND
-    val bubbleColor = if (isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-    val textColor = if (isSelf) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val bubbleColor = if (isSelf) EmKitColors.Brand else EmKitColors.Surface
+    val textColor = if (isSelf) Color.White else EmKitColors.Ink
+    val bubbleShape = if (isSelf) {
+        // 己方右上微直角气泡
+        RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    } else {
+        // 对方左上微直角气泡
+        RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    }
+    val bubbleBorder = if (isSelf) null else BorderStroke(0.5.dp, EmKitColors.Line)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -401,7 +671,7 @@ private fun MessageRow(
     ) {
         if (!isSelf) {
             EmAvatar(
-                label = message.from,
+                label = senderName,
                 size = 36.dp,
                 modifier = Modifier.clickable(onClick = onAvatarClick)
             )
@@ -409,6 +679,15 @@ private fun MessageRow(
         }
 
         Column(horizontalAlignment = if (isSelf) Alignment.End else Alignment.Start) {
+            if (showSenderName) {
+                Text(
+                    text = senderName,
+                    fontSize = 11.sp,
+                    color = EmKitColors.Muted,
+                    modifier = Modifier.padding(bottom = 2.dp, start = 2.dp)
+                )
+            }
+
             // 气泡上方插槽
             EmKit.getSlot(SlotIds.MESSAGE_BUBBLE_TOP)?.invoke(message)
 
@@ -416,8 +695,9 @@ private fun MessageRow(
                 if (isSelf && message.status == MessageStatus.FAILED) {
                     Text(
                         text = "重发",
-                        color = MaterialTheme.colorScheme.error,
+                        color = EmKitColors.Badge,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clickable(onClick = onRetry)
                             .padding(end = 6.dp)
@@ -433,7 +713,8 @@ private fun MessageRow(
                 } else {
                     Surface(
                         color = bubbleColor,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = bubbleShape,
+                        border = bubbleBorder,
                         modifier = Modifier
                             .widthIn(max = 260.dp)
                             .combinedClickable(
@@ -443,44 +724,57 @@ private fun MessageRow(
                                 onLongClick = onLongPress
                             )
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                             when (message.type) {
-                                MessageType.TEXT -> Text(text = message.text.orEmpty(), color = textColor)
+                                MessageType.TEXT -> Text(
+                                    text = message.text.orEmpty(),
+                                    color = textColor,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp
+                                )
                                 MessageType.IMAGE -> Text(
                                     text = "[图片] ${message.attachment?.fileName ?: message.attachment?.localPath.orEmpty()}",
-                                    color = textColor
+                                    color = textColor,
+                                    fontSize = 14.sp
                                 )
                                 MessageType.VOICE -> Text(
                                     text = "[语音] ${((message.attachment?.durationMs ?: 1000) / 1000).coerceAtLeast(1)}s",
-                                    color = textColor
+                                    color = textColor,
+                                    fontSize = 14.sp
                                 )
                                 MessageType.VIDEO -> Text(
                                     text = "[视频] ${message.attachment?.fileName.orEmpty()}",
-                                    color = textColor
+                                    color = textColor,
+                                    fontSize = 14.sp
                                 )
                                 MessageType.FILE -> Text(
                                     text = "[文件] ${message.attachment?.fileName ?: "未知文件"}",
-                                    color = textColor
+                                    color = textColor,
+                                    fontSize = 14.sp
                                 )
                                 MessageType.LOCATION -> {
                                     Text(
                                         text = "[位置] ${message.location?.name ?: "共享位置"}",
                                         color = textColor,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                     message.location?.address?.let {
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(text = it, color = textColor.copy(alpha = 0.85f), fontSize = 12.sp)
                                     }
                                 }
                                 MessageType.USER_CARD -> {
                                     Text(
-                                        text = "[个人名片]",
-                                        color = textColor.copy(alpha = 0.85f),
-                                        fontSize = 12.sp
+                                        text = "个人名片",
+                                        color = textColor.copy(alpha = 0.8f),
+                                        fontSize = 11.sp
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = message.card?.nickname ?: message.card?.userId.orEmpty(),
                                         color = textColor,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -491,14 +785,17 @@ private fun MessageRow(
             }
 
             // 状态区域与气泡下方插槽
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 3.dp)
+            ) {
                 Text(
                     text = buildString {
                         append(formatEpochSeconds(message.timestamp))
                         if (isSelf && message.status == MessageStatus.SENDING) append(" · 发送中")
                     },
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = EmKitColors.Muted
                 )
                 EmKit.getSlot(SlotIds.MESSAGE_STATUS)?.invoke(message)
             }
@@ -507,13 +804,27 @@ private fun MessageRow(
 
         if (isSelf) {
             Spacer(modifier = Modifier.width(8.dp))
-            EmAvatar(label = message.from.ifEmpty { "我" }, size = 36.dp)
+            EmAvatar(label = senderName.ifEmpty { "我" }, size = 36.dp)
         }
     }
 }
 
+/** 加号项对应的展示图标徽标 */
+private fun plusActionBadge(actionId: String): Pair<String, Color> = when (actionId) {
+    ComposerPlusActions.IMAGE -> "图" to EmKitColors.Brand
+    ComposerPlusActions.CAMERA -> "拍" to EmKitColors.Teal
+    ComposerPlusActions.VIDEO -> "视" to EmKitColors.Indigo
+    ComposerPlusActions.FILE -> "文" to EmKitColors.Amber
+    ComposerPlusActions.LOCATION -> "位" to EmKitColors.Olive
+    ComposerPlusActions.CARD -> "名" to EmKitColors.Rose
+    ComposerPlusActions.QUICK_REPLY -> "快" to EmKitColors.Brand
+    ComposerPlusActions.CALL_AUDIO -> "语" to EmKitColors.Teal
+    ComposerPlusActions.CALL_VIDEO -> "通" to EmKitColors.Indigo
+    else -> "扩" to EmKitColors.Brand
+}
+
 /**
- * 加号分页网格组件：默认每行 4 个、每页 2 行（8 个一页），支持左右翻页。
+ * 4×2 白底图标卡片加号分页网格（每行 4 个、每页 2 行 = 8 项，支持左右滑动翻页）。
  */
 @Composable
 fun ComposerPlusGrid(
@@ -626,21 +937,21 @@ fun ComposerPlusGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(vertical = 12.dp)
+            .background(EmKitColors.Background)
+            .padding(vertical = 14.dp)
     ) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(168.dp)
+                .height(186.dp)
         ) { pageIndex ->
             val pageItems = pages.getOrElse(pageIndex) { emptyList() }
             val rows = pageItems.chunked(4)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.SpaceEvenly
             ) {
                 rows.forEach { rowItems ->
@@ -649,28 +960,37 @@ fun ComposerPlusGrid(
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         rowItems.forEach { action ->
+                            val (glyph, tint) = plusActionBadge(action.id)
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable { action.perform() }
-                                    .padding(4.dp)
+                                    .padding(vertical = 4.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surface),
-                                    contentAlignment = Alignment.Center
+                                // 纯白圆角图标卡片
+                                Surface(
+                                    color = EmKitColors.Surface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(0.5.dp, EmKitColors.Line),
+                                    modifier = Modifier.size(52.dp)
                                 ) {
-                                    Text(
-                                        text = action.label.take(1),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = glyph,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = tint
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = action.label, fontSize = 12.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = action.label,
+                                    fontSize = 12.sp,
+                                    color = EmKitColors.Muted,
+                                    maxLines = 1
+                                )
                             }
                         }
                         repeat(4 - rowItems.size) {
@@ -696,11 +1016,8 @@ fun ComposerPlusGrid(
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (pagerState.currentPage == idx) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)
-                                }
+                                if (pagerState.currentPage == idx) EmKitColors.Brand
+                                else EmKitColors.Line
                             )
                     )
                 }

@@ -12,19 +12,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,22 +67,31 @@ import io.github.easemobcommunity.emkit.sdk.DataLayer
 import kotlinx.coroutines.launch
 
 /**
- * 会话列表核心 Compose 页面。
- * 支持置顶优先排序、未读角标、免打扰标识、长按菜单操作以及发起单聊入口。
+ * 会话列表核心 Compose 页面（对齐设计稿视觉规范）。
+ * 支持顶部搜索过滤、置顶浅绿底、圆角彩色头像、未读红点、长按菜单以及删除/清空二次确认弹窗。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ConversationListScreen(
     onConversationClick: (Conversation) -> Unit,
     onCreateGroupClick: () -> Unit = {},
+    onAddContactClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val conversations by DataLayer.conversations.collectAsState()
     val users by DataLayer.users.collectAsState()
     val scope = rememberCoroutineScope()
 
+    // 搜索关键词
+    var searchQuery by remember { mutableStateOf("") }
+    // 顶部「+」快捷菜单状态
+    var showPlusMenu by remember { mutableStateOf(false) }
     // 长按选中的会话（用于展示操作菜单）
     var menuTarget by remember { mutableStateOf<Conversation?>(null) }
+    // 待二次确认删除的会话
+    var confirmDeleteTarget by remember { mutableStateOf<Conversation?>(null) }
+    // 待二次确认清空记录的会话
+    var confirmClearTarget by remember { mutableStateOf<Conversation?>(null) }
     // 发起新单聊弹窗状态
     var showNewChatDialog by remember { mutableStateOf(false) }
     var newChatUserId by remember { mutableStateOf("") }
@@ -87,30 +103,106 @@ fun ConversationListScreen(
         }
     }
 
+    // 按关键词过滤会话列表
+    val filteredConversations = remember(conversations, users, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            conversations
+        } else {
+            conversations.filter { conv ->
+                val displayName = (conv.name ?: users[conv.conversationId]?.nickname ?: conv.conversationId).lowercase()
+                val preview = conv.lastMessage?.toPreviewSummary().orEmpty().lowercase()
+                displayName.contains(q) || conv.conversationId.lowercase().contains(q) || preview.contains(q)
+            }
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = EmKitColors.Background,
         topBar = {
-            TopAppBar(
-                title = { Text("消息") },
-                actions = {
-                    TextButton(onClick = { showNewChatDialog = true }) {
-                        Text("发消息")
+            Column(modifier = Modifier.background(EmKitColors.Surface)) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "消息",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmKitColors.Ink
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = EmKitColors.Surface,
+                        titleContentColor = EmKitColors.Ink
+                    ),
+                    actions = {
+                        Box {
+                            IconButton(onClick = { showPlusMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "更多操作",
+                                    tint = EmKitColors.Ink,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showPlusMenu,
+                                onDismissRequest = { showPlusMenu = false },
+                                containerColor = EmKitColors.Surface
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("发起单聊", color = EmKitColors.Ink) },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        showNewChatDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("发起群聊", color = EmKitColors.Ink) },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onCreateGroupClick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("添加好友", color = EmKitColors.Ink) },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onAddContactClick()
+                                    }
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = onCreateGroupClick) {
-                        Text("建群")
-                    }
+                )
+                // 顶部搜索框
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    EmSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = "搜索会话、联系人或消息"
+                    )
                 }
-            )
+                HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
+            }
         }
     ) { padding ->
-        if (conversations.isEmpty()) {
+        if (filteredConversations.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                Text("暂无会话", color = MaterialTheme.colorScheme.secondary)
+                Text(
+                    text = if (searchQuery.isBlank()) "暂无会话" else "未找到匹配的会话",
+                    color = EmKitColors.Muted,
+                    fontSize = 14.sp
+                )
             }
         } else {
             LazyColumn(
@@ -119,20 +211,20 @@ fun ConversationListScreen(
                     .padding(padding)
             ) {
                 items(
-                    items = conversations,
+                    items = filteredConversations,
                     key = { "${it.type.value}:${it.conversationId}" }
                 ) { conv ->
                     val displayName = conv.name
                         ?: users[conv.conversationId]?.nickname
                         ?: conv.conversationId
 
+                    // 置顶会话使用浅灰绿底色，普通会话使用纯白底色
+                    val rowBg = if (conv.isPinned) EmKitColors.BrandSoft else EmKitColors.Surface
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                if (conv.isPinned) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                else Color.Transparent
-                            )
+                            .background(rowBg)
                             .combinedClickable(
                                 onClick = { onConversationClick(conv) },
                                 onLongClick = { menuTarget = conv }
@@ -140,7 +232,16 @@ fun ConversationListScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        EmAvatar(label = displayName)
+                        // 头像 + 右上角未读红点
+                        Box {
+                            EmAvatar(label = displayName, size = 46.dp)
+                            if (conv.unreadCount > 0) {
+                                EmUnreadBadge(
+                                    count = conv.unreadCount,
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
@@ -148,23 +249,50 @@ fun ConversationListScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = buildString {
-                                        if (conv.type == ConversationType.GROUP) append("[群] ")
-                                        append(displayName)
-                                        if (conv.isPinned) append(" · 置顶")
-                                        if (conv.isMuted) append(" · 免打扰")
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (conv.type == ConversationType.GROUP) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(EmKitColors.BrandAccentSoft)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = "群",
+                                                color = EmKitColors.Brand,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = displayName,
+                                        color = EmKitColors.Ink,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (conv.isPinned) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "置顶",
+                                            color = EmKitColors.Brand,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = formatEpochSeconds(conv.lastMessageAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    fontSize = 11.sp,
+                                    color = EmKitColors.Muted
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -175,33 +303,30 @@ fun ConversationListScreen(
                             ) {
                                 Text(
                                     text = conv.lastMessage?.toPreviewSummary() ?: "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontSize = 13.sp,
+                                    color = EmKitColors.Muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (conv.unreadCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (conv.unreadCount > 99) "99+" else conv.unreadCount.toString(),
-                                            color = Color.White,
-                                            fontSize = 11.sp
-                                        )
-                                    }
+                                if (conv.isMuted) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "免打扰",
+                                        fontSize = 10.sp,
+                                        color = EmKitColors.Muted
+                                    )
                                 }
                             }
                         }
                         // 预留会话列表项右侧插槽
                         EmKit.getSlot(SlotIds.CONVERSATION_ITEM_TRAILING)?.invoke(conv)
                     }
-                    HorizontalDivider(thickness = 0.5.dp)
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = EmKitColors.Line,
+                        modifier = Modifier.padding(start = 74.dp)
+                    )
                 }
             }
         }
@@ -256,37 +381,26 @@ fun ConversationListScreen(
                 id = ConversationLongPressActions.CLEAR_MESSAGES,
                 label = "清空聊天记录",
                 style = EmActionStyle.DESTRUCTIVE,
-                perform = {
-                    scope.launch {
-                        runCatching {
-                            EmKit.run(
-                                Ops.conversationClearMessages,
-                                ConversationClearMessagesInput(conv.conversationId, conv.type)
-                            )
-                        }
-                    }
-                }
+                perform = { confirmClearTarget = conv }
             ),
             EmAction(
                 id = ConversationLongPressActions.DELETE,
                 label = "删除会话",
                 style = EmActionStyle.DESTRUCTIVE,
-                perform = {
-                    scope.launch {
-                        runCatching {
-                            EmKit.run(
-                                Ops.conversationDelete,
-                                ConversationDeleteInput(conv.conversationId, conv.type, deleteMessages = true)
-                            )
-                        }
-                    }
-                }
+                perform = { confirmDeleteTarget = conv }
             )
         )
         val actions = EmKit.resolveActions(ActionListIds.CONVERSATION_LONG_PRESS, defaultActions)
         AlertDialog(
             onDismissRequest = { menuTarget = null },
-            title = { Text(conv.name ?: conv.conversationId) },
+            containerColor = EmKitColors.Surface,
+            title = {
+                Text(
+                    text = conv.name ?: users[conv.conversationId]?.nickname ?: conv.conversationId,
+                    color = EmKitColors.Ink,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             text = {
                 Column {
                     actions.forEach { action ->
@@ -300,9 +414,9 @@ fun ConversationListScreen(
                             Text(
                                 text = action.label,
                                 color = if (action.style == EmActionStyle.DESTRUCTIVE) {
-                                    MaterialTheme.colorScheme.error
+                                    EmKitColors.Badge
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    EmKitColors.Ink
                                 }
                             )
                         }
@@ -310,7 +424,59 @@ fun ConversationListScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { menuTarget = null }) { Text("取消") }
+                TextButton(onClick = { menuTarget = null }) { Text("取消", color = EmKitColors.Muted) }
+            }
+        )
+    }
+
+    // 删除会话二次确认弹窗
+    confirmDeleteTarget?.let { conv ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteTarget = null },
+            containerColor = EmKitColors.Surface,
+            title = { Text("删除会话", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
+            text = { Text("确认删除与「${conv.name ?: conv.conversationId}」的会话及本地消息记录吗？", color = EmKitColors.Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteTarget = null
+                    scope.launch {
+                        runCatching {
+                            EmKit.run(
+                                Ops.conversationDelete,
+                                ConversationDeleteInput(conv.conversationId, conv.type, deleteMessages = true)
+                            )
+                        }
+                    }
+                }) { Text("删除", color = EmKitColors.Badge, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteTarget = null }) { Text("取消", color = EmKitColors.Muted) }
+            }
+        )
+    }
+
+    // 清空聊天记录二次确认弹窗
+    confirmClearTarget?.let { conv ->
+        AlertDialog(
+            onDismissRequest = { confirmClearTarget = null },
+            containerColor = EmKitColors.Surface,
+            title = { Text("清空聊天记录", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
+            text = { Text("确认清空与「${conv.name ?: conv.conversationId}」的全部本地消息吗？", color = EmKitColors.Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearTarget = null
+                    scope.launch {
+                        runCatching {
+                            EmKit.run(
+                                Ops.conversationClearMessages,
+                                ConversationClearMessagesInput(conv.conversationId, conv.type)
+                            )
+                        }
+                    }
+                }) { Text("清空", color = EmKitColors.Badge, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearTarget = null }) { Text("取消", color = EmKitColors.Muted) }
             }
         )
     }
@@ -319,7 +485,8 @@ fun ConversationListScreen(
     if (showNewChatDialog) {
         AlertDialog(
             onDismissRequest = { showNewChatDialog = false },
-            title = { Text("发起单聊") },
+            containerColor = EmKitColors.Surface,
+            title = { Text("发起单聊", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = newChatUserId,
@@ -349,10 +516,10 @@ fun ConversationListScreen(
                             )
                         }
                     }
-                ) { Text("开始聊天") }
+                ) { Text("开始聊天", color = EmKitColors.Brand, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showNewChatDialog = false }) { Text("取消") }
+                TextButton(onClick = { showNewChatDialog = false }) { Text("取消", color = EmKitColors.Muted) }
             }
         )
     }
