@@ -80,11 +80,12 @@ class BuiltinCardPlugin : EmKitPlugin {
 
     override fun install(api: EmPluginApi) {
         api.registerOp(Ops.contactPick) { input: ContactPickInput, _ ->
-            // 默认从数据层取首个可用联系人；实际 UI 交互可通过 intercept / override 弹出选择器
+            // 优先从联系人或群成员取候选，若暂无好友则回退到已缓存用户，避免空列表崩溃
             val candidate = if (input.groupId != null) {
                 DataLayer.getGroupMembers(input.groupId).firstOrNull()?.userId
             } else {
                 DataLayer.contacts.value.firstOrNull()?.userId
+                    ?: DataLayer.users.value.values.firstOrNull()?.userId
             } ?: throw IllegalStateException("暂无可选联系人")
             ContactPickOutput(userId = candidate)
         }

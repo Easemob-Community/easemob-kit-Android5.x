@@ -2,6 +2,21 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.2.1] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.1`
+- **修改内容**：
+  1. **打通聊天页 7 类消息完整附件选择与真实上传发送链路（`ChatScreen.kt`）**：
+     - 接入 Android SAF 系统选择器（`ActivityResultContracts.OpenDocument`），支持相册选图、视频选择、文件选择与音频文件选择，自动拷贝至应用缓存目录保留真实文件名并调用 `Ops.messageSend` 上传发送，同时保持宿主/插件覆盖 `mediaPickImage` / `mediaPickVideo` / `filePick` / `voiceRecord` 的优先级兼容；
+     - 新增音视频元数据提取（`MediaMetadataRetriever`），自动读取真实音视频时长并为视频生成首帧缩略图；
+     - 新增名片选择弹窗（整合好友、已缓存用户、当前对话方及手动输入 userId），修复无好友时发送名片静默失败问题；
+     - 增强图片消息气泡本地缩略图采样渲染（`BitmapFactory` 防 OOM）。
+  2. **加固视频消息发送与内置名片兜底（`EmKitSdk.kt`、`BuiltinPlugins.kt`）**：
+     - `EmKitSdk.buildSdkMessage` 在发送视频消息且未提供有效缩略图时自动抽取首帧本地缩略图，并补充发送成功/失败结构化日志；
+     - `BuiltinCardPlugin` 在联系人列表为空时回退至已缓存用户，避免空列表抛异常。
+
 ## [0.2.0] - 2026-12-20
 
 - **修改人**：dujiepeng

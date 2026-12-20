@@ -1,5 +1,8 @@
 package io.github.easemobcommunity.emkit.sdk
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.util.Log
 import com.hyphenate.EMCallBack
 import com.hyphenate.EMConnectionListener
 import com.hyphenate.EMContactListener
@@ -86,6 +89,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -339,6 +344,11 @@ object EmKitSdk {
                         val serverMsg = sdkMsg.toKitMessage(convType, overrideLocalId = localId)
                             .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
                         DataLayer.promoteLocalToServer(localId, serverMsg)
+                        // 记录发送成功日志，便于端到端核验各类型消息状态
+                        Log.i(
+                            "EmKitSdk",
+                            "messageSent id=${serverMsg.messageId} type=${serverMsg.type} conv=${serverMsg.conversationId} status=${serverMsg.status}"
+                        )
                         // 刷新会话列表的最后一条消息
                         emClient.chatManager()
                             .getConversation(sdkMsg.conversationId(), convType.toSdkType())
@@ -347,6 +357,7 @@ object EmKitSdk {
                     }
 
                     override fun onError(code: Int, error: String?) {
+                        Log.e("EmKitSdk", "messageSendFailed localId=$localId type=${msg.type} code=$code error=$error")
                         val failedMsg = sendingMsg.copy(status = MessageStatus.FAILED)
                         DataLayer.upsertMessage(failedMsg)
                         cont.resumeWithException(RuntimeException("Send failed $code: $error"))
@@ -462,7 +473,9 @@ object EmKitSdk {
                 val path = msg.attachment?.localPath
                     ?: throw IllegalArgumentException("视频消息缺少 attachment.localPath")
                 val durationSec = ((msg.attachment.durationMs ?: 1000) / 1000).coerceAtLeast(1)
-                EMMessage.createVideoSendMessage(path, msg.attachment.thumbnailUrl ?: "", durationSec, msg.conversationId)
+                // 确保视频消息具备有效的本地首帧缩略图，避免 SDK 上传封面失败
+                val thumbPath = resolveVideoThumbnailPath(path, msg.attachment.thumbnailUrl)
+                EMMessage.createVideoSendMessage(path, thumbPath, durationSec, msg.conversationId)
             }
             MessageType.FILE -> {
                 val path = msg.attachment?.localPath
@@ -505,6 +518,34 @@ object EmKitSdk {
             sdkMsg.chatType = EMMessage.ChatType.GroupChat
         }
         return sdkMsg
+    }
+
+    /** 若未提供有效视频封面，则自动用 MediaMetadataRetriever 抽取视频首帧保存为本地缩略图 */
+    private fun resolveVideoThumbnailPath(videoPath: String, existingThumbPath: String?): String {
+        if (!existingThumbPath.isNullOrBlank() && File(existingThumbPath).exists()) {
+            return existingThumbPath
+        }
+        val videoFile = File(videoPath)
+        if (!videoFile.exists()) return existingThumbPath ?: ""
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(videoPath)
+            val frame = retriever.getFrameAtTime(0)
+            if (frame != null) {
+                val thumbFile = File(videoFile.parentFile, "${videoFile.nameWithoutExtension}_thumb.jpg")
+                FileOutputStream(thumbFile).use { fos ->
+                    frame.compress(Bitmap.CompressFormat.JPEG, 80, fos)
+                }
+                frame.recycle()
+                thumbFile.absolutePath
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     // ======================== 联系人与好友申请 Op ========================

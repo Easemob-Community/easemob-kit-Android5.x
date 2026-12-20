@@ -1,7 +1,16 @@
 package io.github.easemobcommunity.emkit.ui.compose
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +52,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +74,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -72,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.easemobcommunity.emkit.catalog.ActionListIds
+import io.github.easemobcommunity.emkit.catalog.Attachment
 import io.github.easemobcommunity.emkit.catalog.CandidateSource
 import io.github.easemobcommunity.emkit.catalog.CaptureMode
 import io.github.easemobcommunity.emkit.catalog.ComposerPlusActions
@@ -105,7 +120,11 @@ import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import io.github.easemobcommunity.emkit.sdk.nowEpochSeconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 /** 底部扩展面板类型 */
@@ -136,9 +155,11 @@ fun ChatScreen(
 ) {
     val windows by DataLayer.messageWindows.collectAsState()
     val users by DataLayer.users.collectAsState()
+    val contacts by DataLayer.contacts.collectAsState()
     val key = DataLayer.conversationKey(conversationType, conversationId)
     val messages = windows[key].orEmpty()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
@@ -147,6 +168,10 @@ fun ChatScreen(
     var voiceMode by remember { mutableStateOf(false) }
     var activePanel by remember { mutableStateOf(ComposerPanel.NONE) }
     var longPressedMessage by remember { mutableStateOf<Message?>(null) }
+    // 名片选择弹窗与语音发送弹窗状态
+    var showCardPicker by remember { mutableStateOf(false) }
+    var manualCardUserId by remember { mutableStateOf("") }
+    var showVoicePicker by remember { mutableStateOf(false) }
 
     // 记录当前活跃会话并自动标已读 + 拉取历史消息
     DisposableEffect(key) {
@@ -208,6 +233,141 @@ fun ChatScreen(
         )
         scope.launch {
             runCatching { EmKit.run(Ops.messageSend, MessageSendInput(msg)) }
+                .onFailure { err ->
+                    EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "发送失败：${err.message}"))
+                }
+        }
+    }
+
+    // 统一发送附件类消息（图片 / 语音 / 视频 / 文件）
+    fun sendAttachmentMessage(
+        type: MessageType,
+        localPath: String,
+        fileName: String?,
+        sizeBytes: Int? = null,
+        durationMs: Int? = null,
+        thumbnailPath: String? = null
+    ) {
+        if (localPath.isBlank()) return
+        val localId = UUID.randomUUID().toString()
+        val now = nowEpochSeconds()
+        val msg = Message(
+            messageId = localId,
+            localId = localId,
+            conversationId = conversationId,
+            conversationType = conversationType,
+            from = EmKitSdk.currentUserId(),
+            to = conversationId,
+            type = type,
+            attachment = Attachment(
+                localPath = localPath,
+                thumbnailUrl = thumbnailPath,
+                fileName = fileName,
+                sizeBytes = sizeBytes,
+                durationMs = durationMs
+            ),
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = emptyMap()
+        )
+        scope.launch {
+            runCatching { EmKit.run(Ops.messageSend, MessageSendInput(msg)) }
+                .onFailure { err ->
+                    EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "附件发送失败：${err.message}"))
+                }
+        }
+    }
+
+    // 发送名片消息
+    fun sendCardMessage(targetUserId: String) {
+        val uid = targetUserId.trim()
+        if (uid.isEmpty()) return
+        val user = DataLayer.getUser(uid)
+        val localId = UUID.randomUUID().toString()
+        val now = nowEpochSeconds()
+        val msg = Message(
+            messageId = localId,
+            localId = localId,
+            conversationId = conversationId,
+            conversationType = conversationType,
+            from = EmKitSdk.currentUserId(),
+            to = conversationId,
+            type = MessageType.USER_CARD,
+            card = UserCard(
+                userId = uid,
+                nickname = user?.nickname ?: uid,
+                avatarUrl = user?.avatarUrl
+            ),
+            timestamp = now,
+            localTimestamp = now,
+            status = MessageStatus.SENDING,
+            direction = MessageDirection.SEND,
+            ext = emptyMap()
+        )
+        scope.launch {
+            runCatching { EmKit.run(Ops.messageSend, MessageSendInput(msg)) }
+                .onFailure { err ->
+                    EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("error", "名片发送失败：${err.message}"))
+                }
+        }
+    }
+
+    // 系统文档/媒体选择器：图片、视频、文件、音频（通过 SAF 拷贝到 cacheDir 获取真实路径后上传发送）
+    val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val cached = withContext(Dispatchers.IO) { copyUriToCache(context, uri, "image.jpg") }
+                if (cached != null) {
+                    sendAttachmentMessage(MessageType.IMAGE, cached.path, cached.fileName, cached.sizeBytes)
+                }
+            }
+        }
+    }
+    val videoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val cached = withContext(Dispatchers.IO) { copyUriToCache(context, uri, "video.mp4") }
+                if (cached != null) {
+                    val meta = withContext(Dispatchers.IO) { extractMediaMeta(context, cached.path, isVideo = true) }
+                    sendAttachmentMessage(
+                        type = MessageType.VIDEO,
+                        localPath = cached.path,
+                        fileName = cached.fileName,
+                        sizeBytes = cached.sizeBytes,
+                        durationMs = meta.durationMs,
+                        thumbnailPath = meta.thumbnailPath
+                    )
+                }
+            }
+        }
+    }
+    val filePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val cached = withContext(Dispatchers.IO) { copyUriToCache(context, uri, "file.bin") }
+                if (cached != null) {
+                    sendAttachmentMessage(MessageType.FILE, cached.path, cached.fileName, cached.sizeBytes)
+                }
+            }
+        }
+    }
+    val audioPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val cached = withContext(Dispatchers.IO) { copyUriToCache(context, uri, "voice.mp3") }
+                if (cached != null) {
+                    val meta = withContext(Dispatchers.IO) { extractMediaMeta(context, cached.path, isVideo = false) }
+                    sendAttachmentMessage(
+                        type = MessageType.VOICE,
+                        localPath = cached.path,
+                        fileName = cached.fileName,
+                        sizeBytes = cached.sizeBytes,
+                        durationMs = meta.durationMs
+                    )
+                }
+            }
         }
     }
 
@@ -374,13 +534,20 @@ fun ChatScreen(
                             .border(0.5.dp, EmKitColors.Line, RoundedCornerShape(10.dp))
                             .clickable {
                                 scope.launch {
-                                    runCatching {
+                                    // 优先调用可拦截/覆盖的 voice.record Op；若为默认空路径则弹出本地音频发送弹窗
+                                    val result = runCatching {
                                         EmKit.run(Ops.voiceRecord, VoiceRecordInput(maxDurationMs = 60_000))
-                                    }.onFailure {
-                                        EmKit.emitEvent(
-                                            EventNames.FEEDBACK,
-                                            FeedbackPayload("info", "语音录制已触发")
+                                    }.getOrNull()
+                                    if (result != null && result.file.localPath.isNotBlank() && File(result.file.localPath).exists()) {
+                                        sendAttachmentMessage(
+                                            type = MessageType.VOICE,
+                                            localPath = result.file.localPath,
+                                            fileName = result.file.fileName,
+                                            sizeBytes = result.file.sizeBytes,
+                                            durationMs = result.file.durationMs
                                         )
+                                    } else {
+                                        showVoicePicker = true
                                     }
                                 }
                             },
@@ -534,10 +701,116 @@ fun ChatScreen(
                 ComposerPlusGrid(
                     conversationId = conversationId,
                     conversationType = conversationType,
+                    onPickImage = { imagePickerLauncher.launch(arrayOf("image/*")) },
+                    onPickVideo = { videoPickerLauncher.launch(arrayOf("video/*")) },
+                    onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    onPickCard = {
+                        manualCardUserId = ""
+                        showCardPicker = true
+                    },
+                    onSendAttachment = { type, localPath, fileName, sizeBytes, durationMs, thumbPath ->
+                        sendAttachmentMessage(type, localPath, fileName, sizeBytes, durationMs, thumbPath)
+                    },
                     onActionDone = { activePanel = ComposerPanel.NONE }
                 )
             }
         }
+    }
+
+    // 语音发送弹窗（支持通过系统选择器挑选本地音频文件如 voice.mp3 发送）
+    if (showVoicePicker) {
+        AlertDialog(
+            onDismissRequest = { showVoicePicker = false },
+            containerColor = EmKitColors.Surface,
+            title = { Text("发送语音消息", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "请选择本地音频文件（如 voice.mp3）作为语音消息上传发送。",
+                    color = EmKitColors.Muted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showVoicePicker = false
+                    audioPickerLauncher.launch(arrayOf("audio/*"))
+                }) {
+                    Text("选择音频文件", color = EmKitColors.Brand, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoicePicker = false }) {
+                    Text("取消", color = EmKitColors.Muted)
+                }
+            }
+        )
+    }
+
+    // 名片选择弹窗（展示好友、已知用户与当前对话方，也支持手动输入 userId）
+    if (showCardPicker) {
+        val candidates = remember(contacts, users, conversationId) {
+            val map = LinkedHashMap<String, String>()
+            contacts.forEach { map[it.userId] = it.nickname ?: it.userId }
+            users.values.forEach { if (!map.containsKey(it.userId)) map[it.userId] = it.nickname ?: it.userId }
+            if (conversationType == ConversationType.SINGLE && !map.containsKey(conversationId)) {
+                map[conversationId] = conversationId
+            }
+            val me = EmKitSdk.currentUserId()
+            if (me.isNotBlank() && !map.containsKey(me)) {
+                map[me] = me
+            }
+            map.entries.toList()
+        }
+        AlertDialog(
+            onDismissRequest = { showCardPicker = false },
+            containerColor = EmKitColors.Surface,
+            title = { Text("选择要发送的名片", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    candidates.take(6).forEach { (uid, nick) ->
+                        OutlinedButton(
+                            onClick = {
+                                showCardPicker = false
+                                sendCardMessage(uid)
+                            },
+                            border = BorderStroke(0.5.dp, EmKitColors.Line),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (nick != uid) "$nick ($uid)" else uid,
+                                color = EmKitColors.Ink,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = manualCardUserId,
+                        onValueChange = { manualCardUserId = it },
+                        label = { Text("或输入用户 ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = manualCardUserId.isNotBlank(),
+                    onClick = {
+                        val uid = manualCardUserId.trim()
+                        showCardPicker = false
+                        sendCardMessage(uid)
+                    }
+                ) {
+                    Text("发送名片", color = EmKitColors.Brand, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCardPicker = false }) {
+                    Text("取消", color = EmKitColors.Muted)
+                }
+            }
+        )
     }
 
     // 消息长按菜单弹窗
@@ -732,11 +1005,30 @@ private fun MessageRow(
                                     fontSize = 14.sp,
                                     lineHeight = 20.sp
                                 )
-                                MessageType.IMAGE -> Text(
-                                    text = "[图片] ${message.attachment?.fileName ?: message.attachment?.localPath.orEmpty()}",
-                                    color = textColor,
-                                    fontSize = 14.sp
-                                )
+                                MessageType.IMAGE -> {
+                                    val localPath = message.attachment?.localPath
+                                    val bitmap = remember(localPath) {
+                                        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+                                            decodeSampledBitmap(localPath, 480)
+                                        } else null
+                                    }
+                                    if (bitmap != null) {
+                                        Image(
+                                            bitmap = bitmap.asImageBitmap(),
+                                            contentDescription = message.attachment?.fileName ?: "图片",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(width = 160.dp, height = 120.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    }
+                                    Text(
+                                        text = "[图片] ${message.attachment?.fileName ?: "image.jpg"}",
+                                        color = textColor,
+                                        fontSize = 12.sp
+                                    )
+                                }
                                 MessageType.VOICE -> Text(
                                     text = "[语音] ${((message.attachment?.durationMs ?: 1000) / 1000).coerceAtLeast(1)}s",
                                     color = textColor,
@@ -830,6 +1122,18 @@ private fun plusActionBadge(actionId: String): Pair<String, Color> = when (actio
 fun ComposerPlusGrid(
     conversationId: String,
     conversationType: ConversationType,
+    onPickImage: () -> Unit = {},
+    onPickVideo: () -> Unit = {},
+    onPickFile: () -> Unit = {},
+    onPickCard: () -> Unit = {},
+    onSendAttachment: (
+        type: MessageType,
+        localPath: String,
+        fileName: String?,
+        sizeBytes: Int?,
+        durationMs: Int?,
+        thumbPath: String?
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onActionDone: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
@@ -837,25 +1141,51 @@ fun ComposerPlusGrid(
     val defaultActions = listOf(
         EmAction(ComposerPlusActions.IMAGE, "相册", perform = {
             scope.launch {
-                runCatching { EmKit.run(Ops.mediaPickImage, MediaPickImageInput(maxCount = 9)) }
+                val out = runCatching { EmKit.run(Ops.mediaPickImage, MediaPickImageInput(maxCount = 9)) }.getOrNull()
+                val valid = out?.files?.filter { it.localPath.isNotBlank() && File(it.localPath).exists() }.orEmpty()
+                if (valid.isNotEmpty()) {
+                    valid.forEach { f ->
+                        onSendAttachment(MessageType.IMAGE, f.localPath, f.fileName, f.sizeBytes, null, null)
+                    }
+                } else {
+                    onPickImage()
+                }
                 onActionDone()
             }
         }),
         EmAction(ComposerPlusActions.CAMERA, "拍摄", perform = {
             scope.launch {
-                runCatching { EmKit.run(Ops.mediaCapture, MediaCaptureInput(CaptureMode.PHOTO)) }
+                val out = runCatching { EmKit.run(Ops.mediaCapture, MediaCaptureInput(CaptureMode.PHOTO)) }.getOrNull()
+                val file = out?.file
+                if (file != null && file.localPath.isNotBlank() && File(file.localPath).exists()) {
+                    onSendAttachment(MessageType.IMAGE, file.localPath, file.fileName, file.sizeBytes, null, null)
+                } else {
+                    onPickImage()
+                }
                 onActionDone()
             }
         }),
         EmAction(ComposerPlusActions.VIDEO, "视频", perform = {
             scope.launch {
-                runCatching { EmKit.run(Ops.mediaPickVideo, Unit) }
+                val out = runCatching { EmKit.run(Ops.mediaPickVideo, Unit) }.getOrNull()
+                val file = out?.file
+                if (file != null && file.localPath.isNotBlank() && File(file.localPath).exists()) {
+                    onSendAttachment(MessageType.VIDEO, file.localPath, file.fileName, file.sizeBytes, file.durationMs, null)
+                } else {
+                    onPickVideo()
+                }
                 onActionDone()
             }
         }),
         EmAction(ComposerPlusActions.FILE, "文件", perform = {
             scope.launch {
-                runCatching { EmKit.run(Ops.filePick, Unit) }
+                val out = runCatching { EmKit.run(Ops.filePick, Unit) }.getOrNull()
+                val file = out?.file
+                if (file != null && file.localPath.isNotBlank() && File(file.localPath).exists()) {
+                    onSendAttachment(MessageType.FILE, file.localPath, file.fileName, file.sizeBytes, null, null)
+                } else {
+                    onPickFile()
+                }
                 onActionDone()
             }
         }),
@@ -886,35 +1216,8 @@ fun ComposerPlusGrid(
             }
         }),
         EmAction(ComposerPlusActions.CARD, "名片", perform = {
-            scope.launch {
-                runCatching {
-                    val picked = EmKit.run(Ops.contactPick, ContactPickInput(CandidateSource.CONTACTS))
-                    val user = DataLayer.getUser(picked.userId)
-                    val localId = UUID.randomUUID().toString()
-                    val now = nowEpochSeconds()
-                    val msg = Message(
-                        messageId = localId,
-                        localId = localId,
-                        conversationId = conversationId,
-                        conversationType = conversationType,
-                        from = EmKitSdk.currentUserId(),
-                        to = conversationId,
-                        type = MessageType.USER_CARD,
-                        card = UserCard(
-                            userId = picked.userId,
-                            nickname = user?.nickname ?: picked.userId,
-                            avatarUrl = user?.avatarUrl
-                        ),
-                        timestamp = now,
-                        localTimestamp = now,
-                        status = MessageStatus.SENDING,
-                        direction = MessageDirection.SEND,
-                        ext = emptyMap()
-                    )
-                    EmKit.run(Ops.messageSend, MessageSendInput(msg))
-                }
-                onActionDone()
-            }
+            onPickCard()
+            onActionDone()
         }),
         EmAction(ComposerPlusActions.QUICK_REPLY, "快捷回复", perform = {
             EmKit.emitEvent(EventNames.FEATURE_UNAVAILABLE, FeatureUnavailablePayload(FeatureIds.QUICK_REPLY))
@@ -1023,5 +1326,90 @@ fun ComposerPlusGrid(
                 }
             }
         }
+    }
+}
+
+/** 拷贝至本地缓存目录的附件信息 */
+private data class CachedMedia(
+    val path: String,
+    val fileName: String,
+    val sizeBytes: Int
+)
+
+/** 提取出的音视频元数据（时长与视频首帧缩略图） */
+private data class ExtractedMediaMeta(
+    val durationMs: Int,
+    val thumbnailPath: String?
+)
+
+/** 将系统选择器返回的 SAF Uri 拷贝到应用缓存目录，保留原文件名供环信 SDK 上传 */
+private fun copyUriToCache(context: Context, uri: Uri, fallbackName: String): CachedMedia? {
+    return try {
+        var displayName = fallbackName
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val name = cursor.getString(0)
+                if (!name.isNullOrBlank()) displayName = name
+            }
+        }
+        val safeName = displayName.replace(Regex("[/\\\\]"), "_")
+        val dir = File(context.cacheDir, "emkit_media").apply { mkdirs() }
+        val target = File(dir, "${System.currentTimeMillis()}_$safeName")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(target).use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+        CachedMedia(
+            path = target.absolutePath,
+            fileName = safeName,
+            sizeBytes = target.length().toInt()
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** 提取音视频时长，并在视频场景下截取首帧保存为本地缩略图 */
+private fun extractMediaMeta(context: Context, filePath: String, isVideo: Boolean): ExtractedMediaMeta {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(filePath)
+        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toIntOrNull()?.coerceAtLeast(1000) ?: 1000
+        var thumbPath: String? = null
+        if (isVideo) {
+            val frame = retriever.getFrameAtTime(0)
+            if (frame != null) {
+                val thumbDir = File(context.cacheDir, "emkit_media").apply { mkdirs() }
+                val thumbFile = File(thumbDir, "thumb_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(thumbFile).use { fos ->
+                    frame.compress(Bitmap.CompressFormat.JPEG, 80, fos)
+                }
+                frame.recycle()
+                thumbPath = thumbFile.absolutePath
+            }
+        }
+        ExtractedMediaMeta(durationMs = durationMs, thumbnailPath = thumbPath)
+    } catch (_: Exception) {
+        ExtractedMediaMeta(durationMs = 1000, thumbnailPath = null)
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+/** 按最大边长采样解码本地图片，防止原图过大导致 OOM */
+private fun decodeSampledBitmap(path: String, maxPx: Int): Bitmap? {
+    return try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        var sample = 1
+        while (opts.outWidth / sample > maxPx || opts.outHeight / sample > maxPx) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, decodeOpts)
+    } catch (_: Exception) {
+        null
     }
 }
