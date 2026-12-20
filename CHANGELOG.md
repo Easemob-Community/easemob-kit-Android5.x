@@ -2,6 +2,21 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.2.4] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.4`
+- **修改内容**：
+  1. **通讯录中文拼音 A–Z / `#` 分组排序与右侧滑动字母索引栏（`ContactIndexHelper.kt`、`ContactScreens.kt`）**：
+     - 新增 `ContactIndexHelper`，支持 API 29+ 系统 ICU `Transliterator("Han-Latin; Latin-ASCII")` 拼音提取与 GB2312 一级汉字区位码/高频姓氏多音字映射表回退，英文归一化为大写 `A`–`Z`，其余归入 `#`，优先使用 `nickname` 无则回退 `userId`；
+     - 改造 `ContactListScreen`，保留顶部搜索栏、「新的朋友」与「我的群聊」入口，下方好友列表按浅灰底色大写字母分组头渲染；
+     - 列表右侧叠加竖排 `A–Z #` 字母索引栏，通过 `pointerInput` 支持点击与垂直拖拽连续滚动定位 `LazyColumn`，选中字母以翡翠绿 `#0E8A78` 高亮，按住/滑动时屏幕中央弹出半透明圆形大号字母气泡，松手消失。
+  2. **对齐底部导航栏图标（`EmKitHomeScreen.kt`）**：
+     - 将「消息」Tab 图标由信封图标替换为标准对话气泡图标（选中实心 / 未选中描边），将「通讯录」Tab 图标替换为双人图标（选中实心 / 未选中描边），「我的」Tab 同步支持实心/描边双态，与 Flutter/iOS/鸿蒙端视觉对齐。
+  3. **补充 JVM 单元测试（`ContactIndexHelperTest.kt`）**：
+     - 覆盖中文姓名、英文大小写、数字/符号 `#`、昵称回退及 A–Z / `#` 分组排序校验。
+
 ## [0.2.3] - 2026-12-20
 
 - **修改人**：dujiepeng

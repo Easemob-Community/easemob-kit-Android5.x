@@ -17,9 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,7 +171,7 @@ fun EmKitHomeScreen(
                                 unselectedTextColor = EmKitColors.Muted,
                                 indicatorColor = EmKitColors.BrandSoft
                             )
-                            // Tab 0：消息（带总未读红点）
+                            // Tab 0：消息（标准对话气泡图标 + 总未读红点）
                             NavigationBarItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
@@ -177,7 +179,11 @@ fun EmKitHomeScreen(
                                 icon = {
                                     Box {
                                         Icon(
-                                            imageVector = Icons.Default.Email,
+                                            imageVector = if (selectedTab == 0) {
+                                                TabNavIcons.ChatBubbleFilled
+                                            } else {
+                                                TabNavIcons.ChatBubbleOutline
+                                            },
                                             contentDescription = "消息",
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -193,7 +199,7 @@ fun EmKitHomeScreen(
                                 },
                                 label = { Text("消息", fontSize = 11.sp) }
                             )
-                            // Tab 1：通讯录（带好友申请红点）
+                            // Tab 1：通讯录（标准双人图标 + 好友申请红点）
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
@@ -201,7 +207,11 @@ fun EmKitHomeScreen(
                                 icon = {
                                     Box {
                                         Icon(
-                                            imageVector = Icons.Default.List,
+                                            imageVector = if (selectedTab == 1) {
+                                                TabNavIcons.PeopleFilled
+                                            } else {
+                                                TabNavIcons.PeopleOutline
+                                            },
                                             contentDescription = "通讯录",
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -217,14 +227,18 @@ fun EmKitHomeScreen(
                                 },
                                 label = { Text("通讯录", fontSize = 11.sp) }
                             )
-                            // Tab 2：我的
+                            // Tab 2：我的（单人实心/描边双态图标）
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
                                 colors = itemColors,
                                 icon = {
                                     Icon(
-                                        imageVector = Icons.Default.Person,
+                                        imageVector = if (selectedTab == 2) {
+                                            Icons.Filled.Person
+                                        } else {
+                                            Icons.Outlined.Person
+                                        },
                                         contentDescription = "我的",
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -329,5 +343,173 @@ private fun DefaultProfileTabScreen() {
                 }
             }
         }
+    }
+}
+
+/**
+ * 底部导航栏标准 Material 风格矢量图标集合（零额外扩展库依赖，与 Flutter/iOS/鸿蒙视觉对齐）。
+ */
+private object TabNavIcons {
+
+    /** 消息 Tab 选中态：标准实心对话气泡（对齐 Material Icons.Filled.ChatBubble） */
+    val ChatBubbleFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChatBubbleFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // 外框对话气泡与左下角尾标
+                moveTo(20f, 2f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 2f, 2f, 2.9f, 2f, 4f)
+                verticalLineTo(22f)
+                lineTo(6f, 18f)
+                horizontalLineTo(20f)
+                curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f)
+                verticalLineTo(4f)
+                curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f)
+                close()
+            }
+        }.build()
+    }
+
+    /** 消息 Tab 未选中态：标准描边对话气泡（对齐 Material Icons.Outlined.ChatBubbleOutline） */
+    val ChatBubbleOutline: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChatBubbleOutline",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // 外轮廓路径
+                moveTo(20f, 2f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 2f, 2f, 2.9f, 2f, 4f)
+                verticalLineTo(22f)
+                lineTo(6f, 18f)
+                horizontalLineTo(20f)
+                curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f)
+                verticalLineTo(4f)
+                curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f)
+                close()
+                // 内部镂空路径
+                moveTo(20f, 16f)
+                horizontalLineTo(6f)
+                lineTo(4f, 18f)
+                verticalLineTo(4f)
+                horizontalLineTo(20f)
+                verticalLineTo(16f)
+                close()
+            }
+        }.build()
+    }
+
+    /** 通讯录 Tab 选中态：标准实心双人图标（对齐 Material Icons.Filled.People） */
+    val PeopleFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "PeopleFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // 右侧人物头部
+                moveTo(16f, 11f)
+                curveTo(17.66f, 11f, 18.99f, 9.66f, 18.99f, 8f)
+                curveTo(18.99f, 6.34f, 17.66f, 5f, 16f, 5f)
+                curveTo(14.34f, 5f, 13f, 6.34f, 13f, 8f)
+                curveTo(13f, 9.66f, 14.34f, 11f, 16f, 11f)
+                close()
+                // 左侧主人物头部
+                moveTo(8f, 11f)
+                curveTo(9.66f, 11f, 10.99f, 9.66f, 10.99f, 8f)
+                curveTo(10.99f, 6.34f, 9.66f, 5f, 8f, 5f)
+                curveTo(6.34f, 5f, 5f, 6.34f, 5f, 8f)
+                curveTo(5f, 9.66f, 6.34f, 11f, 8f, 11f)
+                close()
+                // 左侧主人物肩部
+                moveTo(8f, 13f)
+                curveTo(5.67f, 13f, 1f, 14.17f, 1f, 16.5f)
+                verticalLineTo(19f)
+                horizontalLineTo(15f)
+                verticalLineTo(16.5f)
+                curveTo(15f, 14.17f, 10.33f, 13f, 8f, 13f)
+                close()
+                // 右侧人物肩部
+                moveTo(16f, 13f)
+                curveTo(15.71f, 13f, 15.38f, 13.02f, 15.03f, 13.05f)
+                curveTo(16.19f, 13.89f, 17f, 15.02f, 17f, 16.5f)
+                verticalLineTo(19f)
+                horizontalLineTo(23f)
+                verticalLineTo(16.5f)
+                curveTo(23f, 14.17f, 18.33f, 13f, 16f, 13f)
+                close()
+            }
+        }.build()
+    }
+
+    /** 通讯录 Tab 未选中态：标准描边双人图标（对齐 Material Icons.Outlined.PeopleOutline） */
+    val PeopleOutline: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "PeopleOutline",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // 左侧人物头部描边外圆
+                moveTo(9f, 13.75f)
+                curveTo(6.66f, 13.75f, 2f, 14.92f, 2f, 17.25f)
+                verticalLineTo(19f)
+                horizontalLineTo(16f)
+                verticalLineTo(17.25f)
+                curveTo(16f, 14.92f, 11.34f, 13.75f, 9f, 13.75f)
+                close()
+                // 左侧人物肩部内部镂空
+                moveTo(4.34f, 17f)
+                curveTo(5.18f, 16.42f, 7.21f, 15.75f, 9f, 15.75f)
+                curveTo(10.79f, 15.75f, 12.82f, 16.42f, 13.66f, 17f)
+                horizontalLineTo(4.34f)
+                close()
+                // 左侧人物头部外圆
+                moveTo(9f, 12f)
+                curveTo(10.93f, 12f, 12.5f, 10.43f, 12.5f, 8.5f)
+                curveTo(12.5f, 6.57f, 10.93f, 5f, 9f, 5f)
+                curveTo(7.07f, 5f, 5.5f, 6.57f, 5.5f, 8.5f)
+                curveTo(5.5f, 10.43f, 7.07f, 12f, 9f, 12f)
+                close()
+                // 左侧人物头部内圆镂空
+                moveTo(9f, 7f)
+                curveTo(9.83f, 7f, 10.5f, 7.67f, 10.5f, 8.5f)
+                curveTo(10.5f, 9.33f, 9.83f, 10f, 9f, 10f)
+                curveTo(8.17f, 10f, 7.5f, 9.33f, 7.5f, 8.5f)
+                curveTo(7.5f, 7.67f, 8.17f, 7f, 9f, 7f)
+                close()
+                // 右侧人物肩部
+                moveTo(16.04f, 13.81f)
+                curveTo(17.2f, 14.65f, 18f, 15.77f, 18f, 17.25f)
+                verticalLineTo(19f)
+                horizontalLineTo(22f)
+                verticalLineTo(17.25f)
+                curveTo(22f, 15.23f, 18.5f, 14.08f, 16.04f, 13.81f)
+                close()
+                // 右侧人物头部
+                moveTo(15f, 12f)
+                curveTo(16.93f, 12f, 18.5f, 10.43f, 18.5f, 8.5f)
+                curveTo(18.5f, 6.57f, 16.93f, 5f, 15f, 5f)
+                curveTo(14.46f, 5f, 13.96f, 5.13f, 13.5f, 5.35f)
+                curveTo(14.13f, 6.24f, 14.5f, 7.33f, 14.5f, 8.5f)
+                curveTo(14.5f, 9.67f, 14.13f, 10.76f, 13.5f, 11.65f)
+                curveTo(13.96f, 11.87f, 14.46f, 12f, 15f, 12f)
+                close()
+            }
+        }.build()
     }
 }

@@ -3,6 +3,8 @@ package io.github.easemobcommunity.emkit.ui.compose
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -45,11 +49,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +93,12 @@ fun ContactListScreen(
 
     // 顶部搜索关键词
     var searchQuery by remember { mutableStateOf("") }
+    // 列表滚动状态，供右侧字母索引栏精准定位分组
+    val listState = rememberLazyListState()
+    // 协程作用域，用于触发 LazyColumn 滚动
+    val scope = rememberCoroutineScope()
+    // 当前按住/拖拽选中的索引字母（非空时屏幕中央显示大号字母提示气泡）
+    var activeLetter by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (EmKit.hasOp(Ops.contactLoadList)) {
@@ -101,6 +113,25 @@ fun ContactListScreen(
         else contacts.filter { u ->
             u.userId.lowercase().contains(q) || (u.nickname?.lowercase()?.contains(q) == true)
         }
+    }
+
+    // 对过滤后的联系人按中文拼音/英文首字母执行 A–Z / # 分组排序
+    val sections = remember(filteredContacts) {
+        ContactIndexHelper.groupAndSort(filteredContacts)
+    }
+
+    // 预计算每个首字母分组在 LazyColumn 中对应的绝对 item 索引（索引 0 为顶部功能入口块）
+    val letterToLazyIndex = remember(sections) {
+        val map = HashMap<String, Int>(sections.size)
+        // 第 0 个 item 为「新的朋友 + 我的群聊」功能入口区
+        var cursor = 1
+        for (section in sections) {
+            // 记录当前分组头在 LazyColumn 中的位置
+            map[section.letter] = cursor
+            // 跳过 1 个分组头 + 该分组下的全部联系人 item
+            cursor += 1 + section.contacts.size
+        }
+        map
     }
 
     Scaffold(
@@ -147,152 +178,278 @@ fun ContactListScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
+        // 外层容器叠加好友分组列表、右侧字母索引栏与居中大号字母提示气泡
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // 功能入口区（新的朋友 + 我的群聊）
-            item {
-                Column(modifier = Modifier.background(EmKitColors.Surface)) {
-                    // 新的朋友入口（琥珀色圆角图标 + 未读红点）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onRequestsClick)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // 功能入口区（新的朋友 + 我的群聊）
+                item(key = "contact_entries_header") {
+                    Column(modifier = Modifier.background(EmKitColors.Surface)) {
+                        // 新的朋友入口（琥珀色圆角图标 + 未读红点）
+                        Row(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(EmKitColors.Amber),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clickable(onClick = onRequestsClick)
+                                .padding(start = 16.dp, end = 28.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "新的朋友",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = EmKitColors.Ink,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (pendingCount > 0) {
-                            EmUnreadBadge(count = pendingCount)
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        Text(">", color = EmKitColors.Muted, fontSize = 14.sp)
-                    }
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = EmKitColors.Line,
-                        modifier = Modifier.padding(start = 68.dp)
-                    )
-                    // 我的群聊入口（翡翠绿圆角图标）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onGroupsClick)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(EmKitColors.Brand),
-                            contentAlignment = Alignment.Center
-                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(EmKitColors.Amber),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "群",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "我的群聊",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = EmKitColors.Ink,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(">", color = EmKitColors.Muted, fontSize = 14.sp)
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
-                // 分组标题
-                Text(
-                    text = "好友 (${filteredContacts.size})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = EmKitColors.Muted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
-            if (filteredContacts.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(36.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (searchQuery.isBlank()) "暂无好友，点击右上角「+」搜索添加" else "未找到匹配的联系人",
-                            color = EmKitColors.Muted,
-                            fontSize = 14.sp
-                        )
-                    }
-                }
-            } else {
-                items(items = filteredContacts, key = { it.userId }) { user ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(EmKitColors.Surface)
-                            .clickable { onContactClick(user) }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        EmAvatar(label = user.nickname ?: user.userId, size = 40.dp)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = user.nickname ?: user.userId,
+                                text = "新的朋友",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = EmKitColors.Ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier.weight(1f)
                             )
-                            if (user.nickname != null && user.nickname != user.userId) {
+                            if (pendingCount > 0) {
+                                EmUnreadBadge(count = pendingCount)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(">", color = EmKitColors.Muted, fontSize = 14.sp)
+                        }
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = EmKitColors.Line,
+                            modifier = Modifier.padding(start = 68.dp)
+                        )
+                        // 我的群聊入口（翡翠绿圆角图标）
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onGroupsClick)
+                                .padding(start = 16.dp, end = 28.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(EmKitColors.Brand),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = "ID: ${user.userId}",
+                                    text = "群",
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "我的群聊",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = EmKitColors.Ink,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(">", color = EmKitColors.Muted, fontSize = 14.sp)
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
+                }
+
+                if (sections.isEmpty()) {
+                    item(key = "contact_empty_state") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (searchQuery.isBlank()) "暂无好友，点击右上角「+」搜索添加" else "未找到匹配的联系人",
+                                color = EmKitColors.Muted,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                } else {
+                    // 按 A–Z / # 渲染每个字母分组头及其联系人条目
+                    sections.forEach { section ->
+                        // 浅灰底色大写字母分组头
+                        item(key = "section_header_${section.letter}") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(EmKitColors.Background)
+                                    .padding(horizontal = 16.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = section.letter,
                                     fontSize = 12.sp,
-                                    color = EmKitColors.Muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmKitColors.Muted
                                 )
                             }
                         }
+                        // 分组内联系人条目列表
+                        items(items = section.contacts, key = { it.userId }) { user ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(EmKitColors.Surface)
+                                    .clickable { onContactClick(user) }
+                                    .padding(start = 16.dp, end = 28.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                EmAvatar(label = ContactIndexHelper.displayName(user), size = 40.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ContactIndexHelper.displayName(user),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = EmKitColors.Ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!user.nickname.isNullOrBlank() && user.nickname != user.userId) {
+                                        Text(
+                                            text = "ID: ${user.userId}",
+                                            fontSize = 12.sp,
+                                            color = EmKitColors.Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = EmKitColors.Line,
+                                modifier = Modifier.padding(start = 68.dp)
+                            )
+                        }
                     }
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = EmKitColors.Line,
-                        modifier = Modifier.padding(start = 68.dp)
+                }
+            }
+
+            // 列表右侧叠加竖排 A–Z # 字母索引栏（支持点击与垂直拖拽连续定位）
+            if (sections.isNotEmpty()) {
+                ContactAlphabetIndexBar(
+                    activeLetter = activeLetter,
+                    onLetterChanged = { letter ->
+                        // 更新当前选中字母以驱动高亮与居中气泡
+                        activeLetter = letter
+                        // 若该字母存在对应分组，则立即滚动至分组头位置
+                        if (letter != null) {
+                            letterToLazyIndex[letter]?.let { targetIndex ->
+                                scope.launch { listState.scrollToItem(targetIndex) }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 3.dp, top = 12.dp, bottom = 12.dp)
+                )
+            }
+
+            // 滑动或按住右侧索引栏时，在屏幕中央弹出半透明圆形大号字母提示气泡
+            activeLetter?.let { letter ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(EmKitColors.Ink.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = letter,
+                        color = Color.White,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 通讯录右侧竖排 A–Z / # 字母索引栏：
+ * - 通过 Compose [pointerInput] + [awaitEachGesture] 支持点击与垂直拖拽连续定位；
+ * - 选中字母以翡翠绿（#0E8A78）圆底反白高亮，松手后自动恢复。
+ */
+@Composable
+private fun ContactAlphabetIndexBar(
+    activeLetter: String?,
+    onLetterChanged: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // 持有最新回调引用，防止联系人异步更新后手势闭包捕获旧的分组索引映射
+    val latestOnLetterChanged by rememberUpdatedState(onLetterChanged)
+
+    Column(
+        modifier = modifier
+            .width(22.dp)
+            .pointerInput(CONTACT_INDEX_LETTERS) {
+                awaitEachGesture {
+                    // 捕获手指按下事件
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 根据触点 Y 坐标换算对应的字母索引
+                    fun dispatchAt(y: Float) {
+                        if (size.height <= 0) return
+                        val index = ((y / size.height.toFloat()) * CONTACT_INDEX_LETTERS.size)
+                            .toInt()
+                            .coerceIn(0, CONTACT_INDEX_LETTERS.lastIndex)
+                        latestOnLetterChanged(CONTACT_INDEX_LETTERS[index])
+                    }
+                    // 按下瞬间立即触发一次定位
+                    dispatchAt(down.position.y)
+                    // 持续监听垂直拖拽移动事件
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        // 手指抬起则退出循环
+                        if (!change.pressed) break
+                        dispatchAt(change.position.y)
+                        change.consume()
+                    }
+                    // 松手后通知外部清除高亮与中央提示气泡
+                    latestOnLetterChanged(null)
+                }
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        // 逐个渲染 A–Z 及 # 索引字符
+        CONTACT_INDEX_LETTERS.forEach { letter ->
+            val selected = activeLetter == letter
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) EmKitColors.Brand else Color.Transparent),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = letter,
+                    fontSize = 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) Color.White else EmKitColors.Muted
+                )
             }
         }
     }
