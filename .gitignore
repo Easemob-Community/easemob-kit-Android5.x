@@ -1,8 +1,16 @@
-# Gradle
+# Gradle & Kotlin
 .gradle/
+.kotlin/
 build/
 **/build/
 *.class
+
+# Demo build & local configuration
+demo/.gradle/
+demo/.kotlin/
+demo/build/
+demo/app/build/
+demo/local.properties
 
 # Local configuration
 local.properties

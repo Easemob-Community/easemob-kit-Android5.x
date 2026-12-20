@@ -16,6 +16,10 @@
   3. **补全自包含中文开发者文档（`README.md`、`docs/customization.md`、`docs/images/`）**：
      - 撰写自包含中文 `README.md`，覆盖分层边界、一期能力清单、9 张真机/模拟器界面样式实拍展示、AAR 完整传递依赖清单、Composite Build / AAR 集成方式、5 分钟快速上手（含 `setDataSyncType` 配置、Compose 挂载与 Fragment/`ComposeView` 桥接）、导航与事件监听及常见问题排障；
      - 撰写自包含中文 `docs/customization.md`，覆盖五档 UI 与四档行为自定义速查、翡翠绿主题 Token、菜单动作定制与自定义呈现器、`@Composable` 与 `AndroidView` 局部插槽、位置静态地图卡片收发双方向完整代码案例、Op 介入/意图改绑/流程编排/数据层写入及 `EmKitPlugin` 插件开发与冲突治理。
+  4. **内嵌完整 Android 示例工程（`demo/`）并补充运行指南**：
+     - 将独立 `android-demo` 工程源码与 Gradle 配置迁移合并至本仓库 `demo/` 目录（排除 `.git`、构建产物与本地配置），`demo/settings.gradle.kts` 通过 `includeBuild("..")` 本地集成 `:emkit`，保持根目录 `settings.gradle.kts` 仅构建 `:emkit` 以确保 AAR 产物彻底隔离；
+     - 更新 `.gitignore` 忽略 `demo/.gradle/`、`demo/.kotlin/`、`demo/build/`、`demo/app/build/`、`demo/local.properties`；
+     - 在 `README.md` 新增「运行本仓库 Demo 与配套 AppServer」章节，说明 `demo/` 编译运行方式、模拟器 `http://10.0.2.2:3000` / `adb reverse tcp:3000 tcp:3000` 网络配置以及配套服务端仓库 `https://github.com/Easemob-Community/server-demo` 的 3 步本地启动方式。
 
 ## [0.2.4] - 2026-12-20
 

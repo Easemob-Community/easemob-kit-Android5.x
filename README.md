@@ -17,6 +17,7 @@
 - [环境与依赖要求](#环境与依赖要求)
 - [安装与集成方式](#安装与集成方式)
 - [5 分钟快速上手](#5-分钟快速上手)
+- [运行本仓库 Demo 与配套 AppServer](#运行本仓库-demo-与配套-appserver)
 - [导航与页面嵌入说明](#导航与页面嵌入说明)
 - [事件监听与宿主反馈](#事件监听与宿主反馈)
 - [常见问题排障](#常见问题排障)
@@ -373,6 +374,56 @@ class LegacyHostActivity : AppCompatActivity() {
 - `EmKitViewBridge.createConversationListView(context, onConversationClick, onCreateGroupClick)`
 - `EmKitViewBridge.createChatView(context, conversationId, conversationType, title, onBack, onInfoClick)`
 - 预置 Fragment：`EmConversationListFragment`、`EmChatFragment`、`EmContactListFragment`、`EmGroupListFragment`
+
+---
+
+## 运行本仓库 Demo 与配套 AppServer
+
+本仓库的 [`demo/`](./demo) 目录内置了完整的 Android 集成示例工程（基于 Kotlin + Jetpack Compose），通过 `demo/settings.gradle.kts` 中的 `includeBuild("..")` 直接以 Composite Build 方式依赖本仓库的 `:emkit` 模块，且与根目录 `settings.gradle.kts`（仅构建 `:emkit`）隔离，不影响 `:emkit:assembleRelease` AAR 打包。
+
+### 1. 启动配套 AppServer（`server-demo`）
+
+Demo 的账号注册、密码登录、环信 IM Token 签发/续签、业务用户模糊搜索以及声网 RTC Token 签发均由配套服务端仓库 **[Easemob-Community/server-demo](https://github.com/Easemob-Community/server-demo)** 提供（Node.js + TypeScript + Express + SQLite，环信 Client Secret 仅保存在服务端）。
+
+本地 3 步启动方式：
+
+```bash
+# 第 1 步：克隆仓库并准备环境变量（填入自己的环信 AppKey / Client ID / Client Secret 等）
+git clone https://github.com/Easemob-Community/server-demo.git
+cd server-demo
+cp .env.example .env
+
+# 第 2 步：安装依赖
+npm install
+
+# 第 3 步：启动开发服务（默认监听 http://localhost:3000）
+npm run dev
+```
+
+### 2. 配置模拟器 / 真机网络与端口转发
+
+- **Android 模拟器（默认开箱可用）**：`demo/app/src/main/java/com/easemob/demo/EasemobConfig.kt` 默认配置 `SERVER_BASE = "http://10.0.2.2:3000"`，模拟器可直接通过 `10.0.2.2` 访问宿主机 `localhost:3000`。
+- **真机调试或使用 `localhost:3000`**：通过 ADB 反向端口转发将设备 `3000` 端口映射至宿主机：
+
+```bash
+adb reverse tcp:3000 tcp:3000
+```
+
+若使用 `adb reverse`，可将 `EasemobConfig.SERVER_BASE` 改为 `http://127.0.0.1:3000`；如需连接局域网机器，改为对应内网 IP（如 `http://192.168.x.x:3000`）即可。
+
+### 3. 编译并运行 Demo
+
+可使用 Android Studio 直接打开 `easemob-uikit-Android5.x/demo` 目录运行，或在命令行执行：
+
+```bash
+cd easemob-uikit-Android5.x/demo
+
+# 编译 Debug APK（产物位于 demo/app/build/outputs/apk/debug/app-debug.apk）
+./gradlew assembleDebug
+
+# 直接安装到已连接的模拟器或真机
+./gradlew installDebug
+```
 
 ---
 
