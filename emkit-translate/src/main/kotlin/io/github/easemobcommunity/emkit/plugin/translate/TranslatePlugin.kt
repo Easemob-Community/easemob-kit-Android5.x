@@ -52,7 +52,7 @@ class TranslatePlugin(
 ) : EmKitPlugin {
 
     override val id: String = PLUGIN_ID
-    override val version: String = "0.3.0"
+    override val version: String = "0.3.1"
 
     private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

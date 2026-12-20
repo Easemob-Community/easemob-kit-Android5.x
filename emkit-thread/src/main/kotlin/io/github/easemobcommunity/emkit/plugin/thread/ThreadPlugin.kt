@@ -54,7 +54,7 @@ import kotlinx.coroutines.launch
 class ThreadPlugin : EmKitPlugin {
 
     override val id: String = PLUGIN_ID
-    override val version: String = "0.3.0"
+    override val version: String = "0.3.1"
 
     // 当前待创建话题的源群消息（非 null 时弹出创建话题命名弹窗）
     private val createDraftMessage = MutableStateFlow<Message?>(null)

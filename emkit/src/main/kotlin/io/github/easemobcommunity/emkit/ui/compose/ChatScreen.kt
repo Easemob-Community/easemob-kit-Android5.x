@@ -750,6 +750,19 @@ fun ChatScreen(
                                     onImageClick = { handleImageClick(msg) },
                                     onVoiceClick = { handleVoiceClick(msg) }
                                 )
+                                // 多选模式下在消息内容上方叠加透明点击拦截层，防止气泡/自定义卡片内部 clickable 吞掉点击事件
+                                if (isMultiSelect) {
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                DataLayer.toggleSelectMessage(conversationId, msg.messageId)
+                                            }
+                                    )
+                                }
                             }
                         }
                     }

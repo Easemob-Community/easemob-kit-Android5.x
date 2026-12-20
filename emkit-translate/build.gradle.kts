@@ -6,7 +6,7 @@ plugins {
 
 // 独立消息翻译插件 AAR 模块坐标与版本
 group = "io.github.easemobcommunity"
-version = "0.3.0"
+version = "0.3.1"
 
 android {
     namespace = "io.github.easemobcommunity.emkit.plugin.translate"

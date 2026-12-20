@@ -2,6 +2,18 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.3.1] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.1`（二期真机/模拟器真实联网 E2E 验收修复）
+- **修改内容**：
+  1. **修复多选模式下点击消息气泡无法触发勾选/取消勾选的交互问题（`ChatScreen.kt`）**：
+     - 原先多选模式仅在外层 `Row` 挂载 `Modifier.clickable`，但消息气泡与自定义消息渲染器（如 `COMBINE` 合并转发卡片、文本/图片/语音气泡等）内部自身持有 `clickable` / `combinedClickable`，导致用户点击消息内容区域时点击事件被子组件消费、无法直接切换勾选状态（只能点击左侧复选框）；
+     - 现改为多选模式下在 `MessageRow` 容器上方叠加 `matchParentSize()` 透明点击拦截层，点击任意类型消息气泡或插槽区域均可直接切换勾选状态，并防止误触发气泡内部跳转或播放行为。
+  2. **完成二期 8 项能力真实联网全量 E2E 验收**：
+     - 在 `emulator-5556` 对接本地 `server-demo` 与真实环信 5.2.1 服务端逐项实测通过：引用回复（`builtin.quote`）、消息编辑（`builtin.edit`）、消息置顶闭环（`builtin.pin`）、多选与合并转发及真实下载解析（`builtin.forward`）、消息举报（`builtin.report`）、表情回应闭环（`:emkit-reaction`）、消息翻译与收起闭环（`:emkit-translate`）以及群话题入口与列表拉取（`:emkit-thread`）。
+
 ## [0.3.0] - 2026-12-20
 
 - **修改人**：dujiepeng
