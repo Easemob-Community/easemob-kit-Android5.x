@@ -2,6 +2,18 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.2.5] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.5`
+- **修改内容**：
+  1. **修复通讯录服务端同步监听与批量拉取好友用户属性（`EmKitSdk.kt`）**：
+     - 在 `EMConnectionListener.onDataSyncFinish` 中补充监听 `EMOptions.EMDataSyncType.CONTACTS` 同步完成事件，当环信 5.2.1 SDK 完成联系人自动同步后自动触发 `Ops.contactLoadList`，解决新设备首次登录或清空本地缓存后通讯录显示为空的问题；
+     - 在 `Ops.contactLoadList` 中拿到好友 `userIds` 后，按 100 条分批调用 `emClient.userInfoManager().fetchUserInfoByUserId` 批量拉取环信服务端用户属性（`nickname`、`avatarUrl`），按「好友备注优先、无备注取服务端昵称」合并并回写 `DataLayer.upsertUsers`，使通讯录自动展示真实中文昵称并按中文拼音 A–Z 正确分组。
+  2. **数据层用户资料更新同步刷新联系人列表（`DataLayer.kt`）**：
+     - 增强 `DataLayer.upsertUsers`，写入用户缓存的同时同步刷新 `_contacts` 中对应 `userId` 的昵称与头像，确保异步拉取或宿主补充资料后通讯录 UI 实时重绘与重排。
+
 ## [0.2.4] - 2026-12-20
 
 - **修改人**：dujiepeng

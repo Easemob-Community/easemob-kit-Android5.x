@@ -340,13 +340,35 @@ object DataLayer {
 
     // ======================== 用户资料缓存 ========================
 
-    /** 批量写入用户资料（宿主可主动调用以补充昵称与头像） */
+    /** 批量写入用户资料（宿主可主动调用以补充昵称与头像），并同步刷新已加载联系人列表中的对应资料 */
     fun upsertUsers(list: List<User>) {
+        if (list.isEmpty()) return
+        // 1. 写入用户资料缓存表
         val current = _users.value.toMutableMap()
+        val updatedById = HashMap<String, User>(list.size)
         for (u in list) {
             current[u.userId] = u
+            updatedById[u.userId] = u
         }
         _users.value = current
+
+        // 2. 若联系人列表中存在对应 userId，同步刷新联系人资料以驱动通讯录 UI 重绘与重排
+        val existingContacts = _contacts.value
+        if (existingContacts.isNotEmpty()) {
+            var changed = false
+            val refreshed = existingContacts.map { contact ->
+                val updated = updatedById[contact.userId]
+                if (updated != null && updated != contact) {
+                    changed = true
+                    updated
+                } else {
+                    contact
+                }
+            }
+            if (changed) {
+                _contacts.value = refreshed
+            }
+        }
     }
 
     /** 获取单个用户资料 */

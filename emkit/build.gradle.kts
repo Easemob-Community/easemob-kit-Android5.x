@@ -6,7 +6,7 @@ plugins {
 
 // 统一产物坐标与语义化版本（供 includeBuild 与 AAR 发布使用）
 group = "io.github.easemobcommunity"
-version = "0.2.4"
+version = "0.2.5"
 
 android {
     namespace = "io.github.easemobcommunity.emkit"

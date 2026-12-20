@@ -23,6 +23,7 @@ import com.hyphenate.chat.EMOptions
 import com.hyphenate.chat.EMPushManager
 import com.hyphenate.chat.EMRecallMessageInfo
 import com.hyphenate.chat.EMSilentModeParam
+import com.hyphenate.chat.EMUserInfo
 import io.github.easemobcommunity.emkit.catalog.AuthLoginInput
 import io.github.easemobcommunity.emkit.catalog.ConnectionChangedPayload
 import io.github.easemobcommunity.emkit.catalog.ConnectionState
@@ -638,19 +639,65 @@ object EmKitSdk {
 
     private fun registerContactOps(emClient: EMClient) {
         EmKit.register(Ops.contactLoadList) { _: Unit, _: OpContext ->
-            // 环信 5.2.1 联系人由 SDK 自动同步至本地 DB，直接读取本地联系人列表
-            val contacts: List<EMContact> = awaitValueCallback { cb ->
-                emClient.contactManager().asyncFetchAllContactsFromLocal(cb)
+            // 1. 环信 5.2.1 联系人由 SDK 经 EMDataSyncType.CONTACTS 自动同步至本地 DB，直接读取本地联系人列表
+            val contacts: List<EMContact> = runCatching {
+                awaitValueCallback<List<EMContact>> { cb ->
+                    emClient.contactManager().asyncFetchAllContactsFromLocal(cb)
+                }
+            }.getOrDefault(emptyList())
+
+            // 2. 记录好友备注映射，构造基础联系人列表并先写入数据层
+            val remarkById = contacts.associate { c ->
+                c.username to c.remark?.takeIf { it.isNotEmpty() }
             }
-            val users = contacts.map { c ->
+            val baseUsers = contacts.map { c ->
                 val cached = DataLayer.getUser(c.username)
-                cached ?: User(
-                    userId = c.username,
-                    nickname = c.remark?.takeIf { it.isNotEmpty() }
-                )
+                val remark = remarkById[c.username]
+                if (cached != null) {
+                    cached.copy(nickname = remark ?: cached.nickname)
+                } else {
+                    User(userId = c.username, nickname = remark)
+                }
             }
-            DataLayer.setContacts(users)
-            ContactLoadListOutput(items = users)
+            DataLayer.setContacts(baseUsers)
+
+            // 3. 批量从环信服务端拉取好友的用户属性（昵称、头像等），补齐真实中文昵称并刷新通讯录分组
+            val userIds = contacts.map { it.username }.distinct().filter { it.isNotEmpty() }
+            if (userIds.isNotEmpty()) {
+                val fetchedInfoMap = LinkedHashMap<String, EMUserInfo>()
+                // 环信 fetchUserInfoByUserId 单次上限 100 个用户，按块分批拉取
+                for (chunk in userIds.chunked(100)) {
+                    val chunkResult = runCatching {
+                        awaitValueCallback<Map<String, EMUserInfo>> { cb ->
+                            emClient.userInfoManager().fetchUserInfoByUserId(chunk.toTypedArray(), cb)
+                        }
+                    }.getOrNull()
+                    if (chunkResult != null) {
+                        fetchedInfoMap.putAll(chunkResult)
+                    }
+                }
+                if (fetchedInfoMap.isNotEmpty()) {
+                    val enrichedUsers = userIds.mapNotNull { uid ->
+                        val info = fetchedInfoMap[uid] ?: return@mapNotNull null
+                        val existing = DataLayer.getUser(uid)
+                        val remark = remarkById[uid]
+                        val serverNick = info.nickname?.takeIf { it.isNotBlank() }
+                        val serverAvatar = info.avatarUrl?.takeIf { it.isNotBlank() }
+                        User(
+                            userId = uid,
+                            nickname = remark ?: serverNick ?: existing?.nickname,
+                            avatarUrl = serverAvatar ?: existing?.avatarUrl
+                        )
+                    }
+                    if (enrichedUsers.isNotEmpty()) {
+                        DataLayer.upsertUsers(enrichedUsers)
+                    }
+                }
+            }
+
+            // 4. 返回最新联系人列表（含已补齐的服务端昵称与头像）
+            val latest = DataLayer.contacts.value
+            ContactLoadListOutput(items = latest)
         }
 
         EmKit.register(Ops.contactSearchUser) { input: ContactSearchUserInput, _: OpContext ->
@@ -918,10 +965,25 @@ object EmKitSdk {
                 type: EMOptions.EMDataSyncType?,
                 errorCode: Int
             ) {
-                if (type == EMOptions.EMDataSyncType.CONVERSATIONS) {
-                    val convList = emClient.chatManager()?.allConversationsBySort
-                        ?.map { it.toKitConversation() } ?: emptyList()
-                    DataLayer.upsertConversationList(convList)
+                when (type) {
+                    EMOptions.EMDataSyncType.CONVERSATIONS -> {
+                        val convList = emClient.chatManager()?.allConversationsBySort
+                            ?.map { it.toKitConversation() } ?: emptyList()
+                        DataLayer.upsertConversationList(convList)
+                    }
+                    EMOptions.EMDataSyncType.CONTACTS -> {
+                        // 环信 5.2.1 SDK 完成服务端联系人自动同步后，立即拉取联系人与服务端昵称刷新通讯录
+                        if (errorCode == 0) {
+                            sdkScope.launch {
+                                runCatching {
+                                    if (EmKit.hasOp(Ops.contactLoadList)) {
+                                        EmKit.run(Ops.contactLoadList, Unit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
