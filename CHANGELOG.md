@@ -13,6 +13,9 @@
      - 在 `Ops.contactLoadList` 中拿到好友 `userIds` 后，按 100 条分批调用 `emClient.userInfoManager().fetchUserInfoByUserId` 批量拉取环信服务端用户属性（`nickname`、`avatarUrl`），按「好友备注优先、无备注取服务端昵称」合并并回写 `DataLayer.upsertUsers`，使通讯录自动展示真实中文昵称并按中文拼音 A–Z 正确分组。
   2. **数据层用户资料更新同步刷新联系人列表（`DataLayer.kt`）**：
      - 增强 `DataLayer.upsertUsers`，写入用户缓存的同时同步刷新 `_contacts` 中对应 `userId` 的昵称与头像，确保异步拉取或宿主补充资料后通讯录 UI 实时重绘与重排。
+  3. **补全自包含中文开发者文档（`README.md`、`docs/customization.md`、`docs/images/`）**：
+     - 撰写自包含中文 `README.md`，覆盖分层边界、一期能力清单、9 张真机/模拟器界面样式实拍展示、AAR 完整传递依赖清单、Composite Build / AAR 集成方式、5 分钟快速上手（含 `setDataSyncType` 配置、Compose 挂载与 Fragment/`ComposeView` 桥接）、导航与事件监听及常见问题排障；
+     - 撰写自包含中文 `docs/customization.md`，覆盖五档 UI 与四档行为自定义速查、翡翠绿主题 Token、菜单动作定制与自定义呈现器、`@Composable` 与 `AndroidView` 局部插槽、位置静态地图卡片收发双方向完整代码案例、Op 介入/意图改绑/流程编排/数据层写入及 `EmKitPlugin` 插件开发与冲突治理。
 
 ## [0.2.4] - 2026-12-20
 
