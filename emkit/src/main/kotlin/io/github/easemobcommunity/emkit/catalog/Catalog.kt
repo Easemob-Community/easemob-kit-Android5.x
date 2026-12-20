@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.1.0
+// catalog version 0.2.0
 
 package io.github.easemobcommunity.emkit.catalog
 
@@ -46,7 +46,8 @@ enum class MessageType(val value: String) {
     VIDEO("video"),
     FILE("file"),
     LOCATION("location"),
-    USER_CARD("userCard");
+    USER_CARD("userCard"),
+    COMBINE("combine");
 }
 
 /** 消息状态 */
@@ -103,6 +104,14 @@ data class Message(
     val attachment: Attachment? = null,
     val location: Location? = null,
     val card: UserCard? = null,
+    val combine: CombineBody? = null,
+    val quote: QuoteRef? = null,
+    val isEdited: Boolean? = null,
+    val editedAt: Int? = null,
+    val isPinned: Boolean? = null,
+    val reactions: List<ReactionItem>? = null,
+    val threadInfo: ChatThreadInfo? = null,
+    val translation: TranslationResult? = null,
     val timestamp: Int,
     val localTimestamp: Int,
     val status: MessageStatus,
@@ -181,6 +190,68 @@ data class UserCard(
     val userId: String,
     val nickname: String? = null,
     val avatarUrl: String? = null
+)
+
+/** 合并转发消息体（COMBINE） */
+data class CombineBody(
+    val title: String,
+    val summary: String,
+    val compatibleText: String? = null,
+    val remoteUrl: String? = null,
+    val secret: String? = null,
+    val localPath: String? = null
+)
+
+/** 引用回复元数据（存入消息扩展字段 msgQuote） */
+data class QuoteRef(
+    val msgId: String,
+    val msgSender: String,
+    val msgType: MessageType,
+    val msgPreview: String
+)
+
+/** 单条消息的表情回应汇总 */
+data class ReactionItem(
+    val reaction: String,
+    val count: Int,
+    val isAddedBySelf: Boolean,
+    val userList: List<String>
+)
+
+/** 会话置顶消息信息 */
+data class PinnedMessageInfo(
+    val messageId: String,
+    val conversationId: String,
+    val operatorId: String,
+    val pinnedAt: Int
+)
+
+/** 群话题信息 */
+data class ChatThreadInfo(
+    val threadId: String,
+    val threadName: String,
+    val parentId: String,
+    val messageId: String,
+    val ownerId: String? = null,
+    val messageCount: Int,
+    val memberCount: Int,
+    val createdAt: Int,
+    val lastMessagePreview: String? = null,
+    val lastMessageFrom: String? = null,
+    val lastMessageAt: Int? = null
+)
+
+/** 消息翻译结果 */
+data class TranslationResult(
+    val messageId: String,
+    val languageCode: String,
+    val translatedText: String
+)
+
+/** 消息转发目标会话 */
+data class ForwardTarget(
+    val conversationId: String,
+    val type: ConversationType
 )
 
 /** auth.login 的输入 */
@@ -289,6 +360,134 @@ data class MessageDownloadAttachmentInput(
 /** message.downloadAttachment 的输出 */
 data class MessageDownloadAttachmentOutput(
     val localPath: String
+)
+
+/** message.edit 的输入 */
+data class MessageEditInput(
+    val messageId: String,
+    val text: String
+)
+
+/** message.edit 的输出 */
+data class MessageEditOutput(
+    val message: Message
+)
+
+/** message.pin 的输入 */
+data class MessagePinInput(
+    val messageId: String
+)
+
+/** message.pin 的输出 */
+data class MessagePinOutput(
+    val info: PinnedMessageInfo
+)
+
+/** message.unpin 的输入 */
+data class MessageUnpinInput(
+    val messageId: String
+)
+
+/** message.loadPinned 的输入 */
+data class MessageLoadPinnedInput(
+    val conversationId: String,
+    val type: ConversationType
+)
+
+/** message.loadPinned 的输出 */
+data class MessageLoadPinnedOutput(
+    val items: List<PinnedMessageInfo>
+)
+
+/** message.forward 的输入 */
+data class MessageForwardInput(
+    val messageIds: List<String>,
+    val targets: List<ForwardTarget>
+)
+
+/** message.forward 的输出 */
+data class MessageForwardOutput(
+    val messages: List<Message>
+)
+
+/** message.forwardCombine 的输入 */
+data class MessageForwardCombineInput(
+    val messageIds: List<String>,
+    val targets: List<ForwardTarget>,
+    val title: String,
+    val summary: String,
+    val compatibleText: String? = null
+)
+
+/** message.forwardCombine 的输出 */
+data class MessageForwardCombineOutput(
+    val messages: List<Message>
+)
+
+/** message.downloadCombine 的输入 */
+data class MessageDownloadCombineInput(
+    val messageId: String
+)
+
+/** message.downloadCombine 的输出 */
+data class MessageDownloadCombineOutput(
+    val messages: List<Message>
+)
+
+/** message.report 的输入 */
+data class MessageReportInput(
+    val messageId: String,
+    val tag: String,
+    val reason: String? = null
+)
+
+/** message.reactionAdd 的输入 */
+data class MessageReactionAddInput(
+    val messageId: String,
+    val reaction: String
+)
+
+/** message.reactionRemove 的输入 */
+data class MessageReactionRemoveInput(
+    val messageId: String,
+    val reaction: String
+)
+
+/** message.reactionList 的输入 */
+data class MessageReactionListInput(
+    val messageIds: List<String>,
+    val type: ConversationType,
+    val groupId: String? = null
+)
+
+/** message.reactionList 的输出 */
+data class MessageReactionListOutput(
+    val items: List<ReactionItem>
+)
+
+/** message.reactionDetail 的输入 */
+data class MessageReactionDetailInput(
+    val messageId: String,
+    val reaction: String,
+    val cursor: String? = null,
+    val limit: Int
+)
+
+/** message.reactionDetail 的输出 */
+data class MessageReactionDetailOutput(
+    val userIds: List<String>,
+    val nextCursor: String? = null
+)
+
+/** message.translate 的输入 */
+data class MessageTranslateInput(
+    val messageId: String,
+    val targetLanguages: List<String>
+)
+
+/** message.translate 的输出 */
+data class MessageTranslateOutput(
+    val result: TranslationResult
 )
 
 /** contact.loadList 的输出 */
@@ -419,6 +618,57 @@ data class GroupDestroyInput(
 data class GroupTransferOwnerInput(
     val groupId: String,
     val newOwnerId: String
+)
+
+/** thread.create 的输入 */
+data class ThreadCreateInput(
+    val groupId: String,
+    val messageId: String,
+    val name: String
+)
+
+/** thread.create 的输出 */
+data class ThreadCreateOutput(
+    val thread: ChatThreadInfo
+)
+
+/** thread.loadList 的输入 */
+data class ThreadLoadListInput(
+    val groupId: String,
+    val cursor: String? = null,
+    val limit: Int
+)
+
+/** thread.loadList 的输出 */
+data class ThreadLoadListOutput(
+    val items: List<ChatThreadInfo>,
+    val nextCursor: String? = null
+)
+
+/** thread.fetchDetail 的输入 */
+data class ThreadFetchDetailInput(
+    val threadId: String
+)
+
+/** thread.fetchDetail 的输出 */
+data class ThreadFetchDetailOutput(
+    val thread: ChatThreadInfo
+)
+
+/** thread.updateName 的输入 */
+data class ThreadUpdateNameInput(
+    val threadId: String,
+    val name: String
+)
+
+/** thread.leave 的输入 */
+data class ThreadLeaveInput(
+    val threadId: String
+)
+
+/** thread.destroy 的输入 */
+data class ThreadDestroyInput(
+    val threadId: String
 )
 
 /** members.select 的输入 */
@@ -729,6 +979,67 @@ data class MessageRecallFlowData(
     val extra: Map<String, String>? = null
 )
 
+/** message.forwardFlow 的输入 */
+data class MessageForwardFlowInput(
+    val messageIds: List<String>
+)
+
+/** message.forwardFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
+data class MessageForwardFlowData(
+    val messageIds: List<String>,
+    val targets: List<ForwardTarget>,
+    val extra: Map<String, String>? = null
+)
+
+/** message.forwardCombineFlow 的输入 */
+data class MessageForwardCombineFlowInput(
+    val messageIds: List<String>,
+    val title: String,
+    val summary: String
+)
+
+/** message.forwardCombineFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
+data class MessageForwardCombineFlowData(
+    val messageIds: List<String>,
+    val title: String,
+    val summary: String,
+    val targets: List<ForwardTarget>,
+    val extra: Map<String, String>? = null
+)
+
+/** message.reportFlow 的输入 */
+data class MessageReportFlowInput(
+    val messageId: String
+)
+
+/** message.reportFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
+data class MessageReportFlowData(
+    val messageId: String,
+    val tag: String? = null,
+    val reason: String? = null,
+    val extra: Map<String, String>? = null
+)
+
+/** thread.createFlow 的输入 */
+data class ThreadCreateFlowInput(
+    val groupId: String,
+    val messageId: String
+)
+
+/** thread.createFlow 的会话数据（ctx.data）；extra 是宿主自定义数据 */
+data class ThreadCreateFlowData(
+    val groupId: String,
+    val messageId: String,
+    val name: String? = null,
+    val threadId: String? = null,
+    val extra: Map<String, String>? = null
+)
+
+/** thread.createFlow 的输出 */
+data class ThreadCreateFlowOutput(
+    val threadId: String
+)
+
 /** conversation.tap 的载荷 */
 data class ConversationTapPayload(
     val conversationId: String,
@@ -818,6 +1129,36 @@ data class NewChatContactTapPayload(
     val userId: String
 )
 
+/** message.quoteTap 的载荷 */
+data class MessageQuoteTapPayload(
+    val conversationId: String,
+    val messageId: String,
+    val quotedMessageId: String
+)
+
+/** message.combineTap 的载荷 */
+data class MessageCombineTapPayload(
+    val messageId: String
+)
+
+/** message.threadTap 的载荷 */
+data class MessageThreadTapPayload(
+    val groupId: String,
+    val threadId: String,
+    val messageId: String
+)
+
+/** chat.pinnedBannerTap 的载荷 */
+data class ChatPinnedBannerTapPayload(
+    val conversationId: String,
+    val type: ConversationType
+)
+
+/** groupDetail.threadsTap 的载荷 */
+data class GroupDetailThreadsTapPayload(
+    val groupId: String
+)
+
 /** flow.completed 的载荷 */
 data class FlowCompletedPayload(
     val flow: String,
@@ -875,6 +1216,37 @@ data class ConnectionChangedPayload(
     val state: ConnectionState
 )
 
+/** message.edited 的载荷 */
+data class MessageEditedPayload(
+    val conversationId: String,
+    val messageId: String,
+    val text: String,
+    val editedAt: Int
+)
+
+/** message.pinnedChanged 的载荷 */
+data class MessagePinnedChangedPayload(
+    val conversationId: String,
+    val messageId: String,
+    val pinned: Boolean,
+    val operatorId: String,
+    val timestamp: Int
+)
+
+/** message.reactionChanged 的载荷 */
+data class MessageReactionChangedPayload(
+    val conversationId: String,
+    val messageId: String,
+    val reactions: List<ReactionItem>
+)
+
+/** thread.changed 的载荷 */
+data class ThreadChangedPayload(
+    val groupId: String,
+    val threadId: String,
+    val eventType: String
+)
+
 object Ops {
     val authLogin = Op<AuthLoginInput, Unit>("auth.login")
     val authLogout = Op<Unit, Unit>("auth.logout")
@@ -891,6 +1263,19 @@ object Ops {
     val messageDelete = Op<MessageDeleteInput, Unit>("message.delete")
     val messageSendReadAck = Op<MessageSendReadAckInput, Unit>("message.sendReadAck")
     val messageDownloadAttachment = Op<MessageDownloadAttachmentInput, MessageDownloadAttachmentOutput>("message.downloadAttachment")
+    val messageEdit = Op<MessageEditInput, MessageEditOutput>("message.edit")
+    val messagePin = Op<MessagePinInput, MessagePinOutput>("message.pin")
+    val messageUnpin = Op<MessageUnpinInput, Unit>("message.unpin")
+    val messageLoadPinned = Op<MessageLoadPinnedInput, MessageLoadPinnedOutput>("message.loadPinned")
+    val messageForward = Op<MessageForwardInput, MessageForwardOutput>("message.forward")
+    val messageForwardCombine = Op<MessageForwardCombineInput, MessageForwardCombineOutput>("message.forwardCombine")
+    val messageDownloadCombine = Op<MessageDownloadCombineInput, MessageDownloadCombineOutput>("message.downloadCombine")
+    val messageReport = Op<MessageReportInput, Unit>("message.report")
+    val messageReactionAdd = Op<MessageReactionAddInput, Unit>("message.reactionAdd")
+    val messageReactionRemove = Op<MessageReactionRemoveInput, Unit>("message.reactionRemove")
+    val messageReactionList = Op<MessageReactionListInput, MessageReactionListOutput>("message.reactionList")
+    val messageReactionDetail = Op<MessageReactionDetailInput, MessageReactionDetailOutput>("message.reactionDetail")
+    val messageTranslate = Op<MessageTranslateInput, MessageTranslateOutput>("message.translate")
     val contactLoadList = Op<Unit, ContactLoadListOutput>("contact.loadList")
     val contactSearchUser = Op<ContactSearchUserInput, ContactSearchUserOutput>("contact.searchUser")
     val contactSendRequest = Op<ContactSendRequestInput, Unit>("contact.sendRequest")
@@ -909,6 +1294,12 @@ object Ops {
     val groupLeave = Op<GroupLeaveInput, Unit>("group.leave")
     val groupDestroy = Op<GroupDestroyInput, Unit>("group.destroy")
     val groupTransferOwner = Op<GroupTransferOwnerInput, Unit>("group.transferOwner")
+    val threadCreate = Op<ThreadCreateInput, ThreadCreateOutput>("thread.create")
+    val threadLoadList = Op<ThreadLoadListInput, ThreadLoadListOutput>("thread.loadList")
+    val threadFetchDetail = Op<ThreadFetchDetailInput, ThreadFetchDetailOutput>("thread.fetchDetail")
+    val threadUpdateName = Op<ThreadUpdateNameInput, Unit>("thread.updateName")
+    val threadLeave = Op<ThreadLeaveInput, Unit>("thread.leave")
+    val threadDestroy = Op<ThreadDestroyInput, Unit>("thread.destroy")
     val membersSelect = Op<MembersSelectInput, MembersSelectOutput>("members.select")
     val contactPick = Op<ContactPickInput, ContactPickOutput>("contact.pick")
     val mediaPickImage = Op<MediaPickImageInput, MediaPickImageOutput>("media.pickImage")
@@ -936,6 +1327,10 @@ object Ops {
     val messageSendCardFlow = Op<MessageSendCardFlowInput, Unit>("message.sendCardFlow")
     val messageSendVoiceFlow = Op<MessageSendVoiceFlowInput, Unit>("message.sendVoiceFlow")
     val messageRecallFlow = Op<MessageRecallFlowInput, Unit>("message.recallFlow")
+    val messageForwardFlow = Op<MessageForwardFlowInput, Unit>("message.forwardFlow")
+    val messageForwardCombineFlow = Op<MessageForwardCombineFlowInput, Unit>("message.forwardCombineFlow")
+    val messageReportFlow = Op<MessageReportFlowInput, Unit>("message.reportFlow")
+    val threadCreateFlow = Op<ThreadCreateFlowInput, ThreadCreateFlowOutput>("thread.createFlow")
 }
 
 object Intents {
@@ -961,6 +1356,11 @@ object Intents {
     val conversationsNewChatTap = Intent<Unit>("conversations.newChatTap")
     val newChatContactTap = Intent<NewChatContactTapPayload>("newChat.contactTap")
     val newChatCreateGroupTap = Intent<Unit>("newChat.createGroupTap")
+    val messageQuoteTap = Intent<MessageQuoteTapPayload>("message.quoteTap")
+    val messageCombineTap = Intent<MessageCombineTapPayload>("message.combineTap")
+    val messageThreadTap = Intent<MessageThreadTapPayload>("message.threadTap")
+    val chatPinnedBannerTap = Intent<ChatPinnedBannerTapPayload>("chat.pinnedBannerTap")
+    val groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>("groupDetail.threadsTap")
 }
 
 object PageIds {
@@ -996,6 +1396,18 @@ object PageIds {
     const val VOICE_RECORDER = "voiceRecorder"
     /** 确认框 */
     const val CONFIRM_DIALOG = "confirmDialog"
+    /** 合并转发聊天记录详情 */
+    const val COMBINE_DETAIL = "combineDetail"
+    /** 会话置顶消息列表 */
+    const val PINNED_MESSAGES = "pinnedMessages"
+    /** 选择举报原因并填写说明 */
+    const val REPORT_MESSAGE = "reportMessage"
+    /** 群话题列表 */
+    const val THREAD_LIST = "threadList"
+    /** 群话题聊天页 */
+    const val THREAD_CHAT = "threadChat"
+    /** 选择转发目标会话（联系人或群组） */
+    const val FORWARD_TARGET = "forwardTarget"
 }
 
 object EventNames {
@@ -1018,6 +1430,14 @@ object EventNames {
     /** kit 会先尝试通过 tokenProvider 续期 */
     const val AUTH_TOKEN_WILL_EXPIRE = "auth.tokenWillExpire"
     const val AUTH_TOKEN_EXPIRED = "auth.tokenExpired"
+    /** 消息内容被编辑 */
+    const val MESSAGE_EDITED = "message.edited"
+    /** 消息置顶状态变更 */
+    const val MESSAGE_PINNED_CHANGED = "message.pinnedChanged"
+    /** 消息表情回应变更 */
+    const val MESSAGE_REACTION_CHANGED = "message.reactionChanged"
+    /** 群话题创建、更新、解散或成员变更 */
+    const val THREAD_CHANGED = "thread.changed"
 }
 
 object FeatureIds {
@@ -1098,6 +1518,8 @@ object MessageTypeIds {
     const val LOCATION = "location"
     /** 名片 */
     const val USER_CARD = "userCard"
+    /** 合并转发消息，预览为 [聊天记录] */
+    const val COMBINE = "combine"
 }
 
 object BuiltinPluginIds {
@@ -1111,6 +1533,16 @@ object BuiltinPluginIds {
     const val MEDIA = "builtin.media"
     /** 录音、发送、语音气泡和播放 */
     const val VOICE = "builtin.voice"
+    /** 消息引用回复：输入框引用预览条、气泡内引用块、点击回跳原消息 */
+    const val QUOTE = "builtin.quote"
+    /** 消息编辑：已发文本消息编辑与“已编辑”角标展示 */
+    const val EDIT = "builtin.edit"
+    /** 消息置顶：聊天页顶部置顶横幅、置顶/取消置顶与置顶消息列表 */
+    const val PIN = "builtin.pin"
+    /** 消息转发与多选：单条转发、多选工具栏、逐条/合并转发与聊天记录详情页 */
+    const val FORWARD = "builtin.forward"
+    /** 消息举报：举报原因选择弹窗与提交举报 */
+    const val REPORT = "builtin.report"
 }
 
 object FlowNames {
@@ -1136,6 +1568,14 @@ object FlowNames {
     const val MESSAGE_SEND_CARD_FLOW = "message.sendCardFlow"
     const val MESSAGE_SEND_VOICE_FLOW = "message.sendVoiceFlow"
     const val MESSAGE_RECALL_FLOW = "message.recallFlow"
+    /** 选择转发目标后逐条转发消息 */
+    const val MESSAGE_FORWARD_FLOW = "message.forwardFlow"
+    /** 选择转发目标后合并转发为一条聊天记录消息 */
+    const val MESSAGE_FORWARD_COMBINE_FLOW = "message.forwardCombineFlow"
+    /** 选择举报分类与说明后提交举报 */
+    const val MESSAGE_REPORT_FLOW = "message.reportFlow"
+    /** 基于群消息创建话题并进入话题聊天页 */
+    const val THREAD_CREATE_FLOW = "thread.createFlow"
 }
 
 object ContactAddFlowSteps {
@@ -1228,6 +1668,26 @@ object MessageSendVoiceFlowSteps {
 object MessageRecallFlowSteps {
     const val CONFIRM = "confirm"
     const val RECALL = "recall"
+}
+
+object MessageForwardFlowSteps {
+    const val SELECT_TARGET = "selectTarget"
+    const val FORWARD = "forward"
+}
+
+object MessageForwardCombineFlowSteps {
+    const val SELECT_TARGET = "selectTarget"
+    const val FORWARD_COMBINE = "forwardCombine"
+}
+
+object MessageReportFlowSteps {
+    const val FILL_REASON = "fillReason"
+    const val REPORT = "report"
+}
+
+object ThreadCreateFlowSteps {
+    const val CREATE = "create"
+    const val OPEN_THREAD = "openThread"
 }
 
 object ComposerPlusActions {
@@ -1422,5 +1882,21 @@ object FlowStepSpecs {
     val messageRecallFlow: List<FlowStepSpec> = listOf(
         FlowStepSpec("confirm", "op", "dialog.confirm"),
         FlowStepSpec("recall", "op", "message.recall"),
+    )
+    val messageForwardFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectTarget", "page", "forwardTarget"),
+        FlowStepSpec("forward", "op", "message.forward"),
+    )
+    val messageForwardCombineFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("selectTarget", "page", "forwardTarget"),
+        FlowStepSpec("forwardCombine", "op", "message.forwardCombine"),
+    )
+    val messageReportFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("fillReason", "page", "reportMessage"),
+        FlowStepSpec("report", "op", "message.report"),
+    )
+    val threadCreateFlow: List<FlowStepSpec> = listOf(
+        FlowStepSpec("create", "op", "thread.create"),
+        FlowStepSpec("openThread", "nav", "threadChat"),
     )
 }

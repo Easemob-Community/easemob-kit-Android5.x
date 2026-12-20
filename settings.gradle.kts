@@ -16,3 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "EmKitAndroid"
 include(":emkit")
+include(":emkit-reaction")
+include(":emkit-thread")
+include(":emkit-translate")

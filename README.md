@@ -2,8 +2,12 @@
 
 面向 Android 开发者的环信 IM UI 组件库，基于 **Kotlin** 与 **Jetpack Compose** 从头自研，封装 **环信 Android SDK 5.x（`io.hyphenate:hyphenate-chat`）**，同时提供 **Fragment / `ComposeView` 桥接**以无缝兼容传统 View 体系项目。
 
-- **当前版本**：`0.2.5`（一期正式版持续迭代中，语义化版本管理）
-- **Maven 坐标**：`io.github.easemobcommunity:emkit:0.2.5`
+- **当前版本**：`0.3.0`（二期正式版，语义化版本管理）
+- **Maven 坐标**：
+  - 核心库：`io.github.easemobcommunity:emkit:0.3.0`
+  - 表情回应插件：`io.github.easemobcommunity:emkit-reaction:0.3.0`
+  - 群话题插件：`io.github.easemobcommunity:emkit-thread:0.3.0`
+  - 消息翻译插件：`io.github.easemobcommunity:emkit-translate:0.3.0`
 - **最低系统支持**：`minSdk = 21`（Android 5.0+），`compileSdk = 35`，JVM Target `17`
 - **视觉体系**：翡翠绿 `#0E8A78` 品牌色板、圆角彩色首字母头像、微信风富媒体气泡与通讯录中文拼音 A–Z 侧滑索引
 
@@ -56,7 +60,9 @@
 | **微信风富媒体双进度** | 发送方全附件（图片/视频/文件/语音）实时 `0..100%` 上传进度（由 `DataLayer.uploadProgressFlow` 驱动）；接收方视频/文件/语音点击按需下载并展示环形/线性实时下载进度 |
 | **通讯录与好友申请** | 中文拼音 A–Z / `#` 自动分组排序（API 29+ ICU 拼音 + 低版本 GB2312 / 高频姓氏回退）、右侧竖排滑动字母索引栏与居中大号字母气泡、好友申请列表（附言展示与同意/拒绝）、添加好友页（支持覆盖为业务真模糊搜索） |
 | **群组管理** | 群列表、多选好友建群、群详情、群成员列表、修改群资料、邀请/移除成员、设置管理员、转让群主、退群与解散群（危险操作均配二次确认） |
-| **后续期入口预留** | 话题、表情回应、翻译、置顶消息、编辑、举报、多选转发、音视频通话等入口已按规范预留，点击时发出 `EventNames.FEATURE_UNAVAILABLE` 事件由宿主提示 |
+| **二期内置插件（默认加载）** | 引用回复（`builtin.quote`）、己方文本编辑（`builtin.edit`）、会话消息置顶与列表页（`builtin.pin`）、单条/逐条/合并转发与多选工具栏及聊天记录详情页（`builtin.forward`）、消息举报（`builtin.report`） |
+| **二期独立外部插件 AAR** | `:emkit-reaction`（表情回应胶囊与成员详情）、`:emkit-thread`（群话题入口条、列表页与话题聊天页）、`:emkit-translate`（消息翻译卡片与自定义 `translateProvider`） |
+| **后续期入口预留** | 音视频通话、语音转文字、快捷回复等入口继续保留，未接入时点击发出 `EventNames.FEATURE_UNAVAILABLE` 事件由宿主提示 |
 
 ---
 
@@ -152,16 +158,23 @@ dependencies {
 includeBuild("../easemob-uikit-Android5.x") {
     dependencySubstitution {
         substitute(module("io.github.easemobcommunity:emkit")).using(project(":emkit"))
+        substitute(module("io.github.easemobcommunity:emkit-reaction")).using(project(":emkit-reaction"))
+        substitute(module("io.github.easemobcommunity:emkit-thread")).using(project(":emkit-thread"))
+        substitute(module("io.github.easemobcommunity:emkit-translate")).using(project(":emkit-translate"))
     }
 }
 ```
 
-然后在宿主的 `app/build.gradle.kts` 中引入依赖（Composite Build 会自动解析传递依赖）：
+然后在宿主的 `app/build.gradle.kts` 中按需引入核心库与插件依赖（Composite Build 会自动解析传递依赖）：
 
 ```kotlin
 dependencies {
     implementation("io.hyphenate:hyphenate-chat:5.2.1")
-    implementation("io.github.easemobcommunity:emkit:0.2.5")
+    implementation("io.github.easemobcommunity:emkit:0.3.0")
+    // 按需引入独立二期外部插件
+    implementation("io.github.easemobcommunity:emkit-reaction:0.3.0")
+    implementation("io.github.easemobcommunity:emkit-thread:0.3.0")
+    implementation("io.github.easemobcommunity:emkit-translate:0.3.0")
 }
 ```
 

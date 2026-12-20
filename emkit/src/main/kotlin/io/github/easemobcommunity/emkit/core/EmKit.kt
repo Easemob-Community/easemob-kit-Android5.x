@@ -20,7 +20,7 @@ import io.github.easemobcommunity.emkit.catalog.OpStartedPayload
  */
 object EmKit {
     /** 当前 UIKit 版本号 */
-    const val VERSION = "0.2.2"
+    const val VERSION = "0.3.0"
 
     /** 意图系统 */
     val intents = IntentSystem()
@@ -53,7 +53,16 @@ object EmKit {
     private val messageRenderers = mutableMapOf<String, @Composable (Message) -> Unit>()
     private val rendererOwners = mutableMapOf<String, String>()
     private val actionCustomizers = mutableMapOf<String, MutableList<(List<EmAction>) -> List<EmAction>>>()
-    private val slotRenderers = mutableMapOf<String, @Composable (Any?) -> Unit>()
+    // 消息长按菜单定制器（按 owner 记录以便 replaces 替换内置插件时清理旧项）
+    private val messageActionCustomizers = mutableListOf<Pair<String, (Message, List<EmAction>) -> List<EmAction>>>()
+    // 多插件插槽渲染表：同一 slotId 允许多个插件叠加渲染，不互相覆盖
+    private val slotRenderers = mutableMapOf<String, MutableList<Pair<String, @Composable (Any?) -> Unit>>>()
+    // 插件/宿主命名页面注册表（支持 threadList / threadChat 等独立页面扩展）
+    private val pageRenderers = mutableMapOf<String, EmPageRenderer>()
+    private val pageOwners = mutableMapOf<String, String>()
+    // 全局页面跳转回调（由 EmKitHomeScreen 或宿主路由绑定，供插件直接请求打开命名页面）
+    @Volatile
+    private var pageNavigator: ((pageId: String, args: Map<String, Any?>) -> Unit)? = null
 
     // ---- 插件状态 ----
     private val installedPlugins = mutableListOf<EmKitPlugin>()
@@ -75,7 +84,11 @@ object EmKit {
         messageRenderers.clear()
         rendererOwners.clear()
         actionCustomizers.clear()
+        messageActionCustomizers.clear()
         slotRenderers.clear()
+        pageRenderers.clear()
+        pageOwners.clear()
+        pageNavigator = null
         installedPlugins.clear()
         builtinPluginIds.clear()
         intents.reset()
@@ -188,13 +201,81 @@ object EmKit {
         return current.filter { it.visible }
     }
 
-    /** 注册指定插槽的 Compose 渲染器（如 SlotIds.CHAT_BANNER / MESSAGE_BUBBLE_BOTTOM） */
-    fun registerSlot(slotId: String, renderer: @Composable (Any?) -> Unit) {
-        slotRenderers[slotId] = renderer
+    /** 宿主定制消息长按菜单动作列表（可拿到当前长按的 Message 实体） */
+    fun customizeMessageActions(
+        transform: (Message, List<EmAction>) -> List<EmAction>
+    ) {
+        messageActionCustomizers.add("host" to transform)
     }
 
-    /** 查询指定插槽的渲染器 */
-    fun getSlot(slotId: String): (@Composable (Any?) -> Unit)? = slotRenderers[slotId]
+    /** 结合全部插件与宿主定制器计算消息长按菜单的最终动作列表 */
+    fun resolveMessageActions(message: Message, defaults: List<EmAction>): List<EmAction> {
+        var current = defaults
+        messageActionCustomizers.forEach { (_, transform) ->
+            current = transform(message, current)
+        }
+        // 同时兼容通过 ActionListIds.MESSAGE_LONG_PRESS 注册的通用定制器
+        return resolveActions(
+            io.github.easemobcommunity.emkit.catalog.ActionListIds.MESSAGE_LONG_PRESS,
+            current
+        )
+    }
+
+    /** 向指定插槽追加 Compose 渲染器（多插件叠加渲染，不互相覆盖） */
+    fun registerSlot(slotId: String, renderer: @Composable (Any?) -> Unit) {
+        slotRenderers.getOrPut(slotId) { mutableListOf() }.add("host" to renderer)
+    }
+
+    /** 获取指定插槽的全部已注册渲染器（按注册顺序叠加） */
+    fun getSlots(slotId: String): List<@Composable (Any?) -> Unit> =
+        slotRenderers[slotId]?.map { it.second }.orEmpty()
+
+    /**
+     * 查询指定插槽的组合渲染器（兼容旧调用方）：
+     * 若有多个插件注册了同一插槽，将按注册顺序依次叠加渲染。
+     */
+    fun getSlot(slotId: String): (@Composable (Any?) -> Unit)? {
+        val list = getSlots(slotId)
+        if (list.isEmpty()) return null
+        return { payload ->
+            list.forEach { renderer -> renderer(payload) }
+        }
+    }
+
+    /** 便捷 Compose 渲染辅助：依次叠加渲染指定插槽的所有已注册插件视图 */
+    @Composable
+    fun RenderSlot(slotId: String, payload: Any? = null) {
+        val list = getSlots(slotId)
+        list.forEach { renderer -> renderer(payload) }
+    }
+
+    /** 注册命名页面（宿主调用优先级最高） */
+    fun registerPage(pageId: String, renderer: EmPageRenderer) {
+        pageRenderers[pageId] = renderer
+        pageOwners[pageId] = "host"
+    }
+
+    /** 获取指定命名页面的渲染器 */
+    fun getPage(pageId: String): EmPageRenderer? = pageRenderers[pageId]
+
+    /** 判断指定命名页面是否已注册 */
+    fun hasPage(pageId: String): Boolean = pageRenderers.containsKey(pageId)
+
+    /** 绑定全局页面导航器（由 EmKitHomeScreen 或宿主路由在进入时绑定） */
+    fun setPageNavigator(navigator: ((pageId: String, args: Map<String, Any?>) -> Unit)?) {
+        pageNavigator = navigator
+    }
+
+    /** 请求打开指定命名页面（供插件在点击入口时触发导航） */
+    fun navigateToPage(pageId: String, args: Map<String, Any?> = emptyMap()): Boolean {
+        val nav = pageNavigator ?: return false
+        nav(pageId, args)
+        return true
+    }
+
+    /** 查询指定 ID 的插件是否已安装 */
+    fun isPluginInstalled(pluginId: String): Boolean =
+        installedPlugins.any { it.id == pluginId }
 
     // ---- 插件管理 ----
 
@@ -246,6 +327,15 @@ object EmKit {
     }
 
     private fun installSinglePlugin(plugin: EmKitPlugin, isBuiltin: Boolean) {
+        // 若新插件声明了 replaces，则移除被替换插件注册的插槽与消息菜单定制器，避免页面叠加双份 UI
+        if (plugin.replaces.isNotEmpty()) {
+            val replacedSet = plugin.replaces.toSet()
+            slotRenderers.values.forEach { list ->
+                list.removeAll { it.first in replacedSet }
+            }
+            messageActionCustomizers.removeAll { it.first in replacedSet }
+        }
+
         val api = object : EmPluginApi {
             @Suppress("UNCHECKED_CAST")
             override fun <I, O> registerOp(op: Op<I, O>, impl: suspend (I, OpContext) -> O) {
@@ -279,6 +369,40 @@ object EmKit {
                 transform: (List<EmAction>) -> List<EmAction>
             ) {
                 this@EmKit.customizeActions(listId, transform)
+            }
+
+            override fun customizeMessageActions(
+                transform: (Message, List<EmAction>) -> List<EmAction>
+            ) {
+                messageActionCustomizers.add(plugin.id to transform)
+            }
+
+            override fun registerSlot(
+                slotId: String,
+                renderer: @Composable (Any?) -> Unit
+            ) {
+                slotRenderers.getOrPut(slotId) { mutableListOf() }.add(plugin.id to renderer)
+            }
+
+            override fun registerPage(
+                pageId: String,
+                renderer: EmPageRenderer
+            ) {
+                checkOwnership(pageOwners, "Page", pageId, plugin, isBuiltin)
+                pageRenderers[pageId] = renderer
+                pageOwners[pageId] = plugin.id
+            }
+
+            override fun addBeforeSendMiddleware(middleware: suspend (Message) -> Message?) {
+                this@EmKit.addBeforeSendMiddleware(middleware)
+            }
+
+            override fun addAfterReceiveMiddleware(middleware: suspend (Message) -> Message?) {
+                this@EmKit.addAfterReceiveMiddleware(middleware)
+            }
+
+            override fun onEvent(eventName: String, listener: (Any?) -> Unit): () -> Unit {
+                return this@EmKit.onEvent(eventName, listener)
             }
 
             override fun emitEvent(eventName: String, payload: Any?) {

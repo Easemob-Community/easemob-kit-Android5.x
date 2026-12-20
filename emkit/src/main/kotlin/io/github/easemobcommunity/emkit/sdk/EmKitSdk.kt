@@ -4,12 +4,16 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.util.Log
 import com.hyphenate.EMCallBack
+import com.hyphenate.EMChatThreadChangeListener
 import com.hyphenate.EMConnectionListener
 import com.hyphenate.EMContactListener
 import com.hyphenate.EMConversationListener
 import com.hyphenate.EMGroupChangeListener
 import com.hyphenate.EMMessageListener
+import com.hyphenate.chat.EMChatThread
+import com.hyphenate.chat.EMChatThreadEvent
 import com.hyphenate.chat.EMClient
+import com.hyphenate.chat.EMCombineMessageBody
 import com.hyphenate.chat.EMContact
 import com.hyphenate.chat.EMConversation
 import com.hyphenate.chat.EMCursorResult
@@ -18,13 +22,18 @@ import com.hyphenate.chat.EMGroup
 import com.hyphenate.chat.EMGroupConfigs
 import com.hyphenate.chat.EMLocationMessageBody
 import com.hyphenate.chat.EMMessage
+import com.hyphenate.chat.EMMessagePinInfo
+import com.hyphenate.chat.EMMessageReaction
+import com.hyphenate.chat.EMMessageReactionChange
 import com.hyphenate.chat.EMMucSharedFile
 import com.hyphenate.chat.EMOptions
 import com.hyphenate.chat.EMPushManager
 import com.hyphenate.chat.EMRecallMessageInfo
 import com.hyphenate.chat.EMSilentModeParam
+import com.hyphenate.chat.EMTextMessageBody
 import com.hyphenate.chat.EMUserInfo
 import io.github.easemobcommunity.emkit.catalog.AuthLoginInput
+import io.github.easemobcommunity.emkit.catalog.ChatThreadInfo
 import io.github.easemobcommunity.emkit.catalog.ConnectionChangedPayload
 import io.github.easemobcommunity.emkit.catalog.ConnectionState
 import io.github.easemobcommunity.emkit.catalog.ContactAcceptRequestInput
@@ -46,6 +55,7 @@ import io.github.easemobcommunity.emkit.catalog.ConversationSetMutedInput
 import io.github.easemobcommunity.emkit.catalog.ConversationSetPinnedInput
 import io.github.easemobcommunity.emkit.catalog.ConversationType
 import io.github.easemobcommunity.emkit.catalog.EventNames
+import io.github.easemobcommunity.emkit.catalog.FeedbackPayload
 import io.github.easemobcommunity.emkit.catalog.Group
 import io.github.easemobcommunity.emkit.catalog.GroupAddMembersInput
 import io.github.easemobcommunity.emkit.catalog.GroupCreateInput
@@ -69,18 +79,56 @@ import io.github.easemobcommunity.emkit.catalog.MessageDeleteInput
 import io.github.easemobcommunity.emkit.catalog.MessageDirection
 import io.github.easemobcommunity.emkit.catalog.MessageDownloadAttachmentInput
 import io.github.easemobcommunity.emkit.catalog.MessageDownloadAttachmentOutput
+import io.github.easemobcommunity.emkit.catalog.MessageDownloadCombineInput
+import io.github.easemobcommunity.emkit.catalog.MessageDownloadCombineOutput
+import io.github.easemobcommunity.emkit.catalog.MessageEditInput
+import io.github.easemobcommunity.emkit.catalog.MessageEditOutput
+import io.github.easemobcommunity.emkit.catalog.MessageEditedPayload
+import io.github.easemobcommunity.emkit.catalog.MessageForwardCombineInput
+import io.github.easemobcommunity.emkit.catalog.MessageForwardCombineOutput
+import io.github.easemobcommunity.emkit.catalog.MessageForwardInput
+import io.github.easemobcommunity.emkit.catalog.MessageForwardOutput
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryInput
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryOutput
+import io.github.easemobcommunity.emkit.catalog.MessageLoadPinnedInput
+import io.github.easemobcommunity.emkit.catalog.MessageLoadPinnedOutput
+import io.github.easemobcommunity.emkit.catalog.MessagePinInput
+import io.github.easemobcommunity.emkit.catalog.MessagePinOutput
+import io.github.easemobcommunity.emkit.catalog.MessagePinnedChangedPayload
+import io.github.easemobcommunity.emkit.catalog.MessageReactionAddInput
+import io.github.easemobcommunity.emkit.catalog.MessageReactionChangedPayload
+import io.github.easemobcommunity.emkit.catalog.MessageReactionDetailInput
+import io.github.easemobcommunity.emkit.catalog.MessageReactionDetailOutput
+import io.github.easemobcommunity.emkit.catalog.MessageReactionListInput
+import io.github.easemobcommunity.emkit.catalog.MessageReactionListOutput
+import io.github.easemobcommunity.emkit.catalog.MessageReactionRemoveInput
 import io.github.easemobcommunity.emkit.catalog.MessageRecallInput
+import io.github.easemobcommunity.emkit.catalog.MessageReportInput
 import io.github.easemobcommunity.emkit.catalog.MessageResendInput
 import io.github.easemobcommunity.emkit.catalog.MessageResendOutput
 import io.github.easemobcommunity.emkit.catalog.MessageSendInput
 import io.github.easemobcommunity.emkit.catalog.MessageSendOutput
 import io.github.easemobcommunity.emkit.catalog.MessageSendReadAckInput
 import io.github.easemobcommunity.emkit.catalog.MessageStatus
+import io.github.easemobcommunity.emkit.catalog.MessageTranslateInput
+import io.github.easemobcommunity.emkit.catalog.MessageTranslateOutput
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.MessageTypeIds
+import io.github.easemobcommunity.emkit.catalog.MessageUnpinInput
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.PinnedMessageInfo
+import io.github.easemobcommunity.emkit.catalog.ReactionItem
+import io.github.easemobcommunity.emkit.catalog.ThreadChangedPayload
+import io.github.easemobcommunity.emkit.catalog.ThreadCreateInput
+import io.github.easemobcommunity.emkit.catalog.ThreadCreateOutput
+import io.github.easemobcommunity.emkit.catalog.ThreadDestroyInput
+import io.github.easemobcommunity.emkit.catalog.ThreadFetchDetailInput
+import io.github.easemobcommunity.emkit.catalog.ThreadFetchDetailOutput
+import io.github.easemobcommunity.emkit.catalog.ThreadLeaveInput
+import io.github.easemobcommunity.emkit.catalog.ThreadLoadListInput
+import io.github.easemobcommunity.emkit.catalog.ThreadLoadListOutput
+import io.github.easemobcommunity.emkit.catalog.ThreadUpdateNameInput
+import io.github.easemobcommunity.emkit.catalog.TranslationResult
 import io.github.easemobcommunity.emkit.catalog.User
 import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.core.EmKitPlugin
@@ -138,6 +186,7 @@ object EmKitSdk {
     private var sdkConversationListener: EMConversationListener? = null
     private var sdkContactListener: EMContactListener? = null
     private var sdkGroupListener: EMGroupChangeListener? = null
+    private var sdkThreadListener: EMChatThreadChangeListener? = null
 
     /** 获取当前已绑定的 EMClient（未 setup 时返回 null） */
     fun currentClient(): EMClient? = client
@@ -164,12 +213,13 @@ object EmKitSdk {
         // 1. 挂载 SDK 监听器
         attachSdkListeners(emClient, cfg)
 
-        // 2. 注册全量一期数据层 Op
+        // 2. 注册全量一期与二期数据层 Op
         registerAuthOps(emClient, cfg)
         registerConversationOps(emClient)
         registerMessageOps(emClient)
         registerContactOps(emClient)
         registerGroupOps(emClient)
+        registerThreadOps(emClient)
 
         // 3. 安装内置插件与宿主插件（严格按 内置 → 宿主插件 顺序，自动执行依赖与冲突检查）
         EmKit.installPlugins(
@@ -243,6 +293,7 @@ object EmKitSdk {
             sdkConversationListener?.let { c.chatManager()?.removeConversationListener(it) }
             sdkContactListener?.let { c.contactManager()?.removeContactListener(it) }
             sdkGroupListener?.let { c.groupManager()?.removeGroupChangeListener(it) }
+            sdkThreadListener?.let { c.chatThreadManager()?.removeChatThreadChangeListener(it) }
         }
         client = null
         config = null
@@ -352,9 +403,16 @@ object EmKitSdk {
             val localId = msg.localId.ifEmpty { UUID.randomUUID().toString() }
             val sdkMsg = buildSdkMessage(msg)
 
-            // 写入扩展字段
+            // 写入扩展字段（含引用回复 msgQuote 与话题消息标记）
             for ((k, v) in msg.ext) {
-                sdkMsg.setAttribute(k, v)
+                if (k == "em_is_thread" && v == "true") {
+                    sdkMsg.setIsChatThreadMessage(true)
+                } else {
+                    sdkMsg.setAttribute(k, v)
+                }
+            }
+            if (msg.quote != null && !msg.ext.containsKey("msgQuote")) {
+                sdkMsg.setAttribute("msgQuote", encodeQuoteRefJson(msg.quote))
             }
 
             // 先向数据层写入 SENDING 状态占位消息
@@ -532,6 +590,328 @@ object EmKitSdk {
             val localPath = downloadAttachment(input.messageId)
             MessageDownloadAttachmentOutput(localPath = localPath)
         }
+
+        // ---- 二期消息 Op ----
+
+        // 编辑己方文本消息（asyncModifyMessage）
+        EmKit.register(Ops.messageEdit) { input: MessageEditInput, _: OpContext ->
+            val newBody = EMTextMessageBody(input.text)
+            val modifiedSdkMsg: EMMessage = awaitValueCallback { cb ->
+                emClient.chatManager().asyncModifyMessage(input.messageId, newBody, null, cb)
+            }
+            val convType = if (modifiedSdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+                ConversationType.GROUP
+            } else {
+                ConversationType.SINGLE
+            }
+            val editedAt = nowEpochSeconds()
+            val updated = modifiedSdkMsg.toKitMessage(convType).copy(
+                text = input.text,
+                isEdited = true,
+                editedAt = editedAt
+            )
+            DataLayer.upsertMessage(updated)
+            DataLayer.updateMessageEdited(updated.messageId, input.text, editedAt)
+            EmKit.emitEvent(
+                EventNames.MESSAGE_EDITED,
+                MessageEditedPayload(
+                    conversationId = updated.conversationId,
+                    messageId = updated.messageId,
+                    text = input.text,
+                    editedAt = editedAt
+                )
+            )
+            MessageEditOutput(message = updated)
+        }
+
+        // 置顶消息（asyncPinMessage）
+        EmKit.register(Ops.messagePin) { input: MessagePinInput, _: OpContext ->
+            awaitCallback { cb -> emClient.chatManager().asyncPinMessage(input.messageId, cb) }
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+            val convId = sdkMsg?.conversationId()
+                ?: DataLayer.findMessage(input.messageId)?.conversationId.orEmpty()
+            val now = nowEpochSeconds()
+            val info = PinnedMessageInfo(
+                messageId = input.messageId,
+                conversationId = convId,
+                operatorId = emClient.currentUser.orEmpty(),
+                pinnedAt = now
+            )
+            DataLayer.addPinnedMessage(info)
+            EmKit.emitEvent(
+                EventNames.MESSAGE_PINNED_CHANGED,
+                MessagePinnedChangedPayload(
+                    conversationId = convId,
+                    messageId = input.messageId,
+                    pinned = true,
+                    operatorId = info.operatorId,
+                    timestamp = now
+                )
+            )
+            MessagePinOutput(info = info)
+        }
+
+        // 取消置顶消息（asyncUnPinMessage）
+        EmKit.register(Ops.messageUnpin) { input: MessageUnpinInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+            val convId = sdkMsg?.conversationId()
+                ?: DataLayer.findMessage(input.messageId)?.conversationId.orEmpty()
+            awaitCallback { cb -> emClient.chatManager().asyncUnPinMessage(input.messageId, cb) }
+            DataLayer.removePinnedMessage(convId, input.messageId)
+            EmKit.emitEvent(
+                EventNames.MESSAGE_PINNED_CHANGED,
+                MessagePinnedChangedPayload(
+                    conversationId = convId,
+                    messageId = input.messageId,
+                    pinned = false,
+                    operatorId = emClient.currentUser.orEmpty(),
+                    timestamp = nowEpochSeconds()
+                )
+            )
+        }
+
+        // 从服务端加载指定会话的置顶消息列表（asyncGetPinnedMessagesFromServer）
+        EmKit.register(Ops.messageLoadPinned) { input: MessageLoadPinnedInput, _: OpContext ->
+            val sdkPinned: List<EMMessage> = awaitValueCallback { cb ->
+                emClient.chatManager().asyncGetPinnedMessagesFromServer(input.conversationId, cb)
+            }
+            val infos = sdkPinned.map { m ->
+                val kitMsg = m.toKitMessage(input.type).copy(isPinned = true)
+                DataLayer.upsertMessage(kitMsg)
+                val pinInfo = runCatching { m.pinnedInfo() }.getOrNull()
+                PinnedMessageInfo(
+                    messageId = m.msgId,
+                    conversationId = input.conversationId,
+                    operatorId = pinInfo?.operatorId().orEmpty(),
+                    pinnedAt = pinInfo?.pinTime()?.takeIf { it > 0L }?.let { millisToEpochSeconds(it) }
+                        ?: millisToEpochSeconds(m.msgTime)
+                )
+            }
+            DataLayer.setPinnedMessages(input.conversationId, infos)
+            MessageLoadPinnedOutput(items = infos)
+        }
+
+        // 逐条转发消息到多个目标会话
+        EmKit.register(Ops.messageForward) { input: MessageForwardInput, _: OpContext ->
+            val sentMessages = mutableListOf<Message>()
+            for (target in input.targets) {
+                for (msgId in input.messageIds) {
+                    val origin = DataLayer.findMessage(msgId)
+                        ?: emClient.chatManager().getMessage(msgId)?.toKitMessage(target.type)
+                        ?: continue
+                    val localId = UUID.randomUUID().toString()
+                    val now = nowEpochSeconds()
+                    val cloned = origin.copy(
+                        messageId = localId,
+                        localId = localId,
+                        conversationId = target.conversationId,
+                        conversationType = target.type,
+                        from = emClient.currentUser.orEmpty(),
+                        to = target.conversationId,
+                        quote = null,
+                        isEdited = null,
+                        editedAt = null,
+                        isPinned = null,
+                        reactions = null,
+                        threadInfo = null,
+                        translation = null,
+                        timestamp = now,
+                        localTimestamp = now,
+                        status = MessageStatus.SENDING,
+                        direction = MessageDirection.SEND,
+                        ext = origin.ext - "msgQuote" - "em_is_thread"
+                    )
+                    val out = EmKit.run(Ops.messageSend, MessageSendInput(cloned))
+                    sentMessages.add(out.message)
+                }
+            }
+            MessageForwardOutput(messages = sentMessages)
+        }
+
+        // 合并转发多条消息为一条 COMBINE 聊天记录消息
+        EmKit.register(Ops.messageForwardCombine) { input: MessageForwardCombineInput, _: OpContext ->
+            val sentMessages = mutableListOf<Message>()
+            val compatible = input.compatibleText ?: "您的客户端版本过低，请升级后查看聊天记录"
+            for (target in input.targets) {
+                val sdkMsg = EMMessage.createCombinedSendMessage(
+                    input.title,
+                    input.summary,
+                    compatible,
+                    input.messageIds,
+                    target.conversationId
+                )
+                if (target.type == ConversationType.GROUP) {
+                    sdkMsg.chatType = EMMessage.ChatType.GroupChat
+                }
+                val localId = UUID.randomUUID().toString()
+                val sent = suspendCoroutine<Message> { cont ->
+                    sdkMsg.setMessageStatusCallback(object : EMCallBack {
+                        override fun onSuccess() {
+                            val kitMsg = sdkMsg.toKitMessage(target.type, overrideLocalId = localId)
+                                .copy(status = MessageStatus.SENT, direction = MessageDirection.SEND)
+                            DataLayer.promoteLocalToServer(localId, kitMsg)
+                            emClient.chatManager()
+                                .getConversation(sdkMsg.conversationId(), target.type.toSdkType())
+                                ?.let { DataLayer.upsertConversation(it.toKitConversation()) }
+                            cont.resume(kitMsg)
+                        }
+
+                        override fun onError(code: Int, error: String?) {
+                            cont.resumeWithException(RuntimeException("合并转发失败 $code: $error"))
+                        }
+                    })
+                    emClient.chatManager().sendMessage(sdkMsg)
+                }
+                sentMessages.add(sent)
+            }
+            MessageForwardCombineOutput(messages = sentMessages)
+        }
+
+        // 下载并解析合并转发消息内的原始消息列表（downloadAndParseCombineMessage）
+        EmKit.register(Ops.messageDownloadCombine) { input: MessageDownloadCombineInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+                ?: throw IllegalArgumentException("未找到合并转发消息: ${input.messageId}")
+            val parsed: List<EMMessage> = awaitValueCallback { cb ->
+                emClient.chatManager().downloadAndParseCombineMessage(sdkMsg, cb)
+            }
+            val convType = if (sdkMsg.chatType == EMMessage.ChatType.GroupChat) {
+                ConversationType.GROUP
+            } else {
+                ConversationType.SINGLE
+            }
+            MessageDownloadCombineOutput(messages = parsed.map { it.toKitMessage(convType) })
+        }
+
+        // 举报消息（环信 Android 5.2.1 公开 API 未暴露 asyncReportMessage，兼容反射调用或回退本地反馈，宿主可 override）
+        EmKit.register(Ops.messageReport) { input: MessageReportInput, _: OpContext ->
+            val chatManager = emClient.chatManager()
+            val method = runCatching {
+                chatManager.javaClass.getMethod(
+                    "asyncReportMessage",
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    EMCallBack::class.java
+                )
+            }.getOrNull()
+            if (method != null) {
+                awaitCallback { cb ->
+                    method.invoke(chatManager, input.messageId, input.tag, input.reason ?: "", cb)
+                }
+            } else {
+                Log.i(
+                    "EmKitSdk",
+                    "message.report fallback: msgId=${input.messageId}, tag=${input.tag}, reason=${input.reason}"
+                )
+            }
+            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "举报已提交"))
+        }
+
+        // 添加表情回应（asyncAddReaction）
+        EmKit.register(Ops.messageReactionAdd) { input: MessageReactionAddInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.chatManager().asyncAddReaction(input.messageId, input.reaction, cb)
+            }
+            DataLayer.applyLocalReactionChange(
+                messageId = input.messageId,
+                reaction = input.reaction,
+                add = true,
+                selfUserId = emClient.currentUser.orEmpty()
+            )
+            val convId = DataLayer.findMessage(input.messageId)?.conversationId.orEmpty()
+            EmKit.emitEvent(
+                EventNames.MESSAGE_REACTION_CHANGED,
+                MessageReactionChangedPayload(
+                    conversationId = convId,
+                    messageId = input.messageId,
+                    reactions = DataLayer.getMessageReactions(input.messageId)
+                )
+            )
+        }
+
+        // 移除表情回应（asyncRemoveReaction）
+        EmKit.register(Ops.messageReactionRemove) { input: MessageReactionRemoveInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.chatManager().asyncRemoveReaction(input.messageId, input.reaction, cb)
+            }
+            DataLayer.applyLocalReactionChange(
+                messageId = input.messageId,
+                reaction = input.reaction,
+                add = false,
+                selfUserId = emClient.currentUser.orEmpty()
+            )
+            val convId = DataLayer.findMessage(input.messageId)?.conversationId.orEmpty()
+            EmKit.emitEvent(
+                EventNames.MESSAGE_REACTION_CHANGED,
+                MessageReactionChangedPayload(
+                    conversationId = convId,
+                    messageId = input.messageId,
+                    reactions = DataLayer.getMessageReactions(input.messageId)
+                )
+            )
+        }
+
+        // 批量拉取消息表情回应列表（asyncGetReactionList）
+        EmKit.register(Ops.messageReactionList) { input: MessageReactionListInput, _: OpContext ->
+            val chatType = if (input.type == ConversationType.GROUP) {
+                EMMessage.ChatType.GroupChat
+            } else {
+                EMMessage.ChatType.Chat
+            }
+            val map: Map<String, List<EMMessageReaction>> = awaitValueCallback { cb ->
+                emClient.chatManager().asyncGetReactionList(
+                    input.messageIds,
+                    chatType,
+                    input.groupId ?: "",
+                    cb
+                )
+            }
+            val allItems = mutableListOf<ReactionItem>()
+            map.forEach { (msgId, sdkList) ->
+                val kitList = sdkList.map { it.toKitReaction() }
+                DataLayer.setMessageReactions(msgId, kitList)
+                allItems.addAll(kitList)
+            }
+            MessageReactionListOutput(items = allItems)
+        }
+
+        // 分页拉取单条表情回应的成员详情（asyncGetReactionDetail）
+        EmKit.register(Ops.messageReactionDetail) { input: MessageReactionDetailInput, _: OpContext ->
+            val cursorResult: EMCursorResult<EMMessageReaction> = awaitValueCallback { cb ->
+                emClient.chatManager().asyncGetReactionDetail(
+                    input.messageId,
+                    input.reaction,
+                    input.cursor ?: "",
+                    if (input.limit > 0) input.limit else 20,
+                    cb
+                )
+            }
+            val userIds = cursorResult.data?.flatMap { it.userList.orEmpty() }?.distinct().orEmpty()
+            MessageReactionDetailOutput(
+                userIds = userIds,
+                nextCursor = cursorResult.cursor?.takeIf { it.isNotEmpty() }
+            )
+        }
+
+        // 翻译文本消息（translateMessage）
+        EmKit.register(Ops.messageTranslate) { input: MessageTranslateInput, _: OpContext ->
+            val sdkMsg = emClient.chatManager().getMessage(input.messageId)
+                ?: throw IllegalArgumentException("未找到待翻译消息: ${input.messageId}")
+            val langs = input.targetLanguages.ifEmpty { listOf("zh-Hans") }
+            val translatedSdkMsg: EMMessage = awaitValueCallback { cb ->
+                emClient.chatManager().translateMessage(sdkMsg, langs, cb)
+            }
+            val txtBody = translatedSdkMsg.body as? EMTextMessageBody
+            val first = txtBody?.translations?.firstOrNull()
+                ?: throw IllegalStateException("翻译服务未返回译文，请确认已开通环信翻译增值服务")
+            val result = TranslationResult(
+                messageId = input.messageId,
+                languageCode = first.languageCode ?: langs.first(),
+                translatedText = first.translationText.orEmpty()
+            )
+            DataLayer.setTranslation(result)
+            MessageTranslateOutput(result = result)
+        }
     }
 
     /** 判断消息类型是否为需要上传进度的附件消息（图片、视频、文件、语音） */
@@ -597,6 +977,20 @@ object EmKitSdk {
                 EMMessage.createSendMessage(EMMessage.Type.CUSTOM).apply {
                     to = msg.conversationId
                     addBody(body)
+                }
+            }
+            MessageType.COMBINE -> {
+                val comb = msg.combine ?: throw IllegalArgumentException("合并转发消息缺少 combine")
+                EMMessage.createSendMessage(EMMessage.Type.COMBINE).apply {
+                    to = msg.conversationId
+                    addBody(
+                        EMCombineMessageBody(
+                            comb.title,
+                            comb.summary,
+                            comb.compatibleText ?: "请升级客户端查看聊天记录",
+                            emptyList()
+                        )
+                    )
                 }
             }
         }
@@ -918,6 +1312,102 @@ object EmKitSdk {
         }
     }
 
+    // ======================== 群话题 Op ========================
+
+    private fun registerThreadOps(emClient: EMClient) {
+        // 基于群消息创建子区话题
+        EmKit.register(Ops.threadCreate) { input: ThreadCreateInput, _: OpContext ->
+            val sdkThread: EMChatThread = awaitValueCallback { cb ->
+                emClient.chatThreadManager().createChatThread(
+                    input.groupId,
+                    input.messageId,
+                    input.name,
+                    cb
+                )
+            }
+            val info = sdkThread.toKitThreadInfo()
+            DataLayer.upsertThread(info)
+            EmKit.emitEvent(
+                EventNames.THREAD_CHANGED,
+                ThreadChangedPayload(groupId = info.parentId, threadId = info.threadId, eventType = "create")
+            )
+            ThreadCreateOutput(thread = info)
+        }
+
+        // 分页拉取群组下的话题列表
+        EmKit.register(Ops.threadLoadList) { input: ThreadLoadListInput, _: OpContext ->
+            val limit = if (input.limit > 0) input.limit else 20
+            val cursorResult: EMCursorResult<EMChatThread> = awaitValueCallback { cb ->
+                emClient.chatThreadManager().getChatThreadsFromServer(
+                    input.groupId,
+                    limit,
+                    input.cursor ?: "",
+                    cb
+                )
+            }
+            val items = cursorResult.data?.map { it.toKitThreadInfo() }.orEmpty()
+            DataLayer.upsertThreads(input.groupId, items)
+            ThreadLoadListOutput(
+                items = items,
+                nextCursor = cursorResult.cursor?.takeIf { it.isNotEmpty() }
+            )
+        }
+
+        // 拉取单个话题详情
+        EmKit.register(Ops.threadFetchDetail) { input: ThreadFetchDetailInput, _: OpContext ->
+            val sdkThread: EMChatThread = awaitValueCallback { cb ->
+                emClient.chatThreadManager().getChatThreadFromServer(input.threadId, cb)
+            }
+            val info = sdkThread.toKitThreadInfo()
+            DataLayer.upsertThread(info)
+            ThreadFetchDetailOutput(thread = info)
+        }
+
+        // 修改话题名称
+        EmKit.register(Ops.threadUpdateName) { input: ThreadUpdateNameInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.chatThreadManager().updateChatThreadName(input.threadId, input.name, cb)
+            }
+            DataLayer.getThread(input.threadId)?.let { old ->
+                val updated = old.copy(threadName = input.name)
+                DataLayer.upsertThread(updated)
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = updated.parentId, threadId = updated.threadId, eventType = "update")
+                )
+            }
+        }
+
+        // 退出话题
+        EmKit.register(Ops.threadLeave) { input: ThreadLeaveInput, _: OpContext ->
+            awaitCallback { cb ->
+                emClient.chatThreadManager().leaveChatThread(input.threadId, cb)
+            }
+            val existing = DataLayer.getThread(input.threadId)
+            if (existing != null) {
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = existing.parentId, threadId = existing.threadId, eventType = "leave")
+                )
+            }
+        }
+
+        // 解散话题
+        EmKit.register(Ops.threadDestroy) { input: ThreadDestroyInput, _: OpContext ->
+            val existing = DataLayer.getThread(input.threadId)
+            awaitCallback { cb ->
+                emClient.chatThreadManager().destroyChatThread(input.threadId, cb)
+            }
+            if (existing != null) {
+                DataLayer.removeThread(existing.parentId, existing.threadId)
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = existing.parentId, threadId = existing.threadId, eventType = "destroy")
+                )
+            }
+        }
+    }
+
     // ======================== SDK 事件监听 ========================
 
     private fun attachSdkListeners(emClient: EMClient, cfg: KitConfig) {
@@ -927,6 +1417,7 @@ object EmKitSdk {
         sdkConversationListener?.let { emClient.chatManager()?.removeConversationListener(it) }
         sdkContactListener?.let { emClient.contactManager()?.removeContactListener(it) }
         sdkGroupListener?.let { emClient.groupManager()?.removeGroupChangeListener(it) }
+        sdkThreadListener?.let { emClient.chatThreadManager()?.removeChatThreadChangeListener(it) }
 
         val connListener = object : EMConnectionListener {
             override fun onConnected() {
@@ -1036,6 +1527,87 @@ object EmKitSdk {
                     if (!recalledId.isNullOrEmpty()) {
                         DataLayer.removeMessageById(recalledId)
                     }
+                }
+            }
+
+            override fun onMessageContentChanged(
+                messageModified: EMMessage,
+                operatorId: String,
+                operationTime: Long
+            ) {
+                val convType = if (messageModified.chatType == EMMessage.ChatType.GroupChat) {
+                    ConversationType.GROUP
+                } else {
+                    ConversationType.SINGLE
+                }
+                val editedAt = if (operationTime > 0L) millisToEpochSeconds(operationTime) else nowEpochSeconds()
+                val newText = (messageModified.body as? EMTextMessageBody)?.message.orEmpty()
+                val kitMsg = messageModified.toKitMessage(convType).copy(
+                    text = newText,
+                    isEdited = true,
+                    editedAt = editedAt
+                )
+                DataLayer.upsertMessage(kitMsg)
+                DataLayer.updateMessageEdited(kitMsg.messageId, newText, editedAt)
+                EmKit.emitEvent(
+                    EventNames.MESSAGE_EDITED,
+                    MessageEditedPayload(
+                        conversationId = kitMsg.conversationId,
+                        messageId = kitMsg.messageId,
+                        text = newText,
+                        editedAt = editedAt
+                    )
+                )
+            }
+
+            override fun onMessagePinChanged(
+                messageId: String,
+                conversationId: String,
+                pinOperation: EMMessagePinInfo.PinOperation,
+                pinInfo: EMMessagePinInfo
+            ) {
+                val pinned = pinOperation == EMMessagePinInfo.PinOperation.PIN
+                val operatorId = runCatching { pinInfo.operatorId() }.getOrDefault("")
+                val ts = runCatching { pinInfo.pinTime() }.getOrDefault(0L)
+                    .let { if (it > 0L) millisToEpochSeconds(it) else nowEpochSeconds() }
+                if (pinned) {
+                    DataLayer.addPinnedMessage(
+                        PinnedMessageInfo(
+                            messageId = messageId,
+                            conversationId = conversationId,
+                            operatorId = operatorId,
+                            pinnedAt = ts
+                        )
+                    )
+                } else {
+                    DataLayer.removePinnedMessage(conversationId, messageId)
+                }
+                EmKit.emitEvent(
+                    EventNames.MESSAGE_PINNED_CHANGED,
+                    MessagePinnedChangedPayload(
+                        conversationId = conversationId,
+                        messageId = messageId,
+                        pinned = pinned,
+                        operatorId = operatorId,
+                        timestamp = ts
+                    )
+                )
+            }
+
+            override fun onReactionChanged(messageReactionChangeList: List<EMMessageReactionChange>) {
+                for (change in messageReactionChangeList) {
+                    val msgId = change.messageId ?: continue
+                    val convId = change.conversionID ?: DataLayer.findMessage(msgId)?.conversationId.orEmpty()
+                    val items = change.messageReactionList?.map { it.toKitReaction() }.orEmpty()
+                    DataLayer.setMessageReactions(msgId, items)
+                    EmKit.emitEvent(
+                        EventNames.MESSAGE_REACTION_CHANGED,
+                        MessageReactionChangedPayload(
+                            conversationId = convId,
+                            messageId = msgId,
+                            reactions = items
+                        )
+                    )
                 }
             }
         }
@@ -1165,6 +1737,46 @@ object EmKitSdk {
         }
         sdkGroupListener = groupListener
         emClient.groupManager()?.addGroupChangeListener(groupListener)
+
+        // 群话题变更监听（创建 / 更新 / 解散 / 成员被移除）
+        val threadListener = object : EMChatThreadChangeListener {
+            override fun onChatThreadCreated(event: EMChatThreadEvent) {
+                val thread = event.chatThread?.toKitThreadInfo() ?: return
+                DataLayer.upsertThread(thread)
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = thread.parentId, threadId = thread.threadId, eventType = "create")
+                )
+            }
+
+            override fun onChatThreadUpdated(event: EMChatThreadEvent) {
+                val thread = event.chatThread?.toKitThreadInfo() ?: return
+                DataLayer.upsertThread(thread)
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = thread.parentId, threadId = thread.threadId, eventType = "update")
+                )
+            }
+
+            override fun onChatThreadDestroyed(event: EMChatThreadEvent) {
+                val thread = event.chatThread?.toKitThreadInfo() ?: return
+                DataLayer.removeThread(thread.parentId, thread.threadId)
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = thread.parentId, threadId = thread.threadId, eventType = "destroy")
+                )
+            }
+
+            override fun onChatThreadUserRemoved(event: EMChatThreadEvent) {
+                val thread = event.chatThread?.toKitThreadInfo() ?: return
+                EmKit.emitEvent(
+                    EventNames.THREAD_CHANGED,
+                    ThreadChangedPayload(groupId = thread.parentId, threadId = thread.threadId, eventType = "userRemoved")
+                )
+            }
+        }
+        sdkThreadListener = threadListener
+        emClient.chatThreadManager()?.addChatThreadChangeListener(threadListener)
     }
 
     /** 重连或离线同步完成后刷新会话列表与当前打开的聊天窗口 */

@@ -55,6 +55,18 @@ interface EmKitPlugin {
 }
 
 /**
+ * 插件页面渲染器类型别名。
+ * - args：传入页面的参数字典（如 groupId / threadId / messageId）；
+ * - onBack：关闭当前页面返回上一级；
+ * - onNavigate：跳转到指定 pageId 的其他页面。
+ */
+typealias EmPageRenderer = @Composable (
+    args: Map<String, Any?>,
+    onBack: () -> Unit,
+    onNavigate: (pageId: String, args: Map<String, Any?>) -> Unit
+) -> Unit
+
+/**
  * 暴露给插件的公开扩展点接口。
  * 能力与宿主扩展点保持一致，同时由 kit 记录每项注册的归属插件以做冲突检测。
  */
@@ -68,7 +80,7 @@ interface EmPluginApi {
     /** 替换一个命名操作（计入所有权） */
     fun <I, O> overrideOp(op: Op<I, O>, impl: suspend (I, OpContext) -> O)
 
-    /** 注册全局消息渲染器（按消息类型标识，如 MessageTypeIds.LOCATION） */
+    /** 注册全局消息渲染器（按消息类型标识，如 MessageTypeIds.LOCATION / COMBINE） */
     fun registerMessageRenderer(
         messageType: String,
         renderer: @Composable (Message) -> Unit
@@ -79,6 +91,32 @@ interface EmPluginApi {
         listId: String,
         transform: (List<EmAction>) -> List<EmAction>
     )
+
+    /** 定制消息长按菜单的动作项（携带当前被长按的 Message 实体） */
+    fun customizeMessageActions(
+        transform: (Message, List<EmAction>) -> List<EmAction>
+    )
+
+    /** 向指定插槽追加 Compose 渲染器（多插件叠加渲染，不互相覆盖） */
+    fun registerSlot(
+        slotId: String,
+        renderer: @Composable (Any?) -> Unit
+    )
+
+    /** 注册命名页面（计入所有权，可用于扩展如 threadList / threadChat 等页面） */
+    fun registerPage(
+        pageId: String,
+        renderer: EmPageRenderer
+    )
+
+    /** 注册消息发送前中间件（返回修改后的消息，或返回 null 取消发送） */
+    fun addBeforeSendMiddleware(middleware: suspend (Message) -> Message?)
+
+    /** 注册消息接收后中间件（返回修改后的消息，或返回 null 过滤该消息） */
+    fun addAfterReceiveMiddleware(middleware: suspend (Message) -> Message?)
+
+    /** 订阅公开命名事件，返回取消订阅函数 */
+    fun onEvent(eventName: String, listener: (Any?) -> Unit): () -> Unit
 
     /** 发出公开事件 */
     fun emitEvent(eventName: String, payload: Any? = null)

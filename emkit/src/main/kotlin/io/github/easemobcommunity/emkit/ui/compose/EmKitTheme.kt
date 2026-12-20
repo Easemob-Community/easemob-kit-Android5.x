@@ -327,4 +327,5 @@ fun Message.toPreviewSummary(): String = when (type) {
     MessageType.FILE -> "[文件] ${attachment?.fileName.orEmpty()}"
     MessageType.LOCATION -> "[位置] ${location?.name ?: location?.address.orEmpty()}"
     MessageType.USER_CARD -> "[名片] ${card?.nickname ?: card?.userId.orEmpty()}"
+    MessageType.COMBINE -> "[聊天记录]"
 }

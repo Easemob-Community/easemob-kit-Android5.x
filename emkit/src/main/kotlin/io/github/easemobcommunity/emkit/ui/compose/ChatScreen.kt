@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -121,7 +123,9 @@ import io.github.easemobcommunity.emkit.catalog.MediaPickImageInput
 import io.github.easemobcommunity.emkit.catalog.Message
 import io.github.easemobcommunity.emkit.catalog.MessageDeleteInput
 import io.github.easemobcommunity.emkit.catalog.MessageDirection
+import io.github.easemobcommunity.emkit.catalog.MessageEditInput
 import io.github.easemobcommunity.emkit.catalog.MessageLoadHistoryInput
+import io.github.easemobcommunity.emkit.catalog.MessageLoadPinnedInput
 import io.github.easemobcommunity.emkit.catalog.MessageLongPressActions
 import io.github.easemobcommunity.emkit.catalog.MessageRecallInput
 import io.github.easemobcommunity.emkit.catalog.MessageResendInput
@@ -129,6 +133,7 @@ import io.github.easemobcommunity.emkit.catalog.MessageSendInput
 import io.github.easemobcommunity.emkit.catalog.MessageStatus
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.PageIds
 import io.github.easemobcommunity.emkit.catalog.SlotIds
 import io.github.easemobcommunity.emkit.catalog.UserCard
 import io.github.easemobcommunity.emkit.catalog.VoiceRecordInput
@@ -198,6 +203,16 @@ fun ChatScreen(
     var showCardPicker by remember { mutableStateOf(false) }
     var manualCardUserId by remember { mutableStateOf("") }
     var showVoicePicker by remember { mutableStateOf(false) }
+
+    // 二期状态：多选模式、编辑弹窗、引用定位高亮
+    val multiSelectMap by DataLayer.multiSelectActive.collectAsState()
+    val selectedIdsMap by DataLayer.selectedMessageIds.collectAsState()
+    val editingTarget by DataLayer.editingMessage.collectAsState()
+    val scrollToRequest by DataLayer.scrollToMessageRequest.collectAsState()
+    val isMultiSelect = multiSelectMap[conversationId] == true
+    val selectedIds = selectedIdsMap[conversationId].orEmpty()
+    var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    var editDraftText by remember(editingTarget?.messageId) { mutableStateOf(editingTarget?.text.orEmpty()) }
 
     // 附件发送上传实时进度表（localId / messageId -> 0..100）
     val uploadProgressMap by DataLayer.uploadProgressFlow.collectAsState()
@@ -353,6 +368,34 @@ fun ChatScreen(
                     ConversationMarkReadInput(conversationId, conversationType)
                 )
             }
+        }
+        // 异步同步当前会话的置顶消息列表
+        if (EmKit.hasOp(Ops.messageLoadPinned)) {
+            runCatching {
+                EmKit.run(
+                    Ops.messageLoadPinned,
+                    MessageLoadPinnedInput(conversationId, conversationType)
+                )
+            }
+        }
+    }
+
+    // 响应点击引用块/置顶消息后的滚动定位请求，并短时高亮目标消息
+    LaunchedEffect(scrollToRequest, messages) {
+        val req = scrollToRequest ?: return@LaunchedEffect
+        if (req.first != conversationId) return@LaunchedEffect
+        val targetIndex = messages.indexOfFirst { it.messageId == req.second || it.localId == req.second }
+        if (targetIndex >= 0) {
+            listState.animateScrollToItem(targetIndex + 1)
+            highlightedMessageId = messages[targetIndex].messageId
+            DataLayer.clearScrollToMessageRequest()
+            delay(1600)
+            if (highlightedMessageId == messages[targetIndex].messageId) {
+                highlightedMessageId = null
+            }
+        } else {
+            DataLayer.clearScrollToMessageRequest()
+            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "原消息不在当前已加载记录中"))
         }
     }
 
@@ -537,10 +580,14 @@ fun ChatScreen(
                     title = {
                         Column {
                             Text(
-                                text = title ?: if (conversationType == ConversationType.GROUP) {
-                                    "群聊 $conversationId"
+                                text = if (isMultiSelect) {
+                                    "已选择 ${selectedIds.size} 条"
                                 } else {
-                                    users[conversationId]?.nickname ?: conversationId
+                                    title ?: if (conversationType == ConversationType.GROUP) {
+                                        "群聊 $conversationId"
+                                    } else {
+                                        users[conversationId]?.nickname ?: conversationId
+                                    }
                                 },
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -551,7 +598,13 @@ fun ChatScreen(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = {
+                            if (isMultiSelect) {
+                                DataLayer.exitMultiSelect(conversationId)
+                            } else {
+                                onBack()
+                            }
+                        }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "返回",
@@ -560,24 +613,30 @@ fun ChatScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            EmKit.emitEvent(
-                                EventNames.FEATURE_UNAVAILABLE,
-                                FeatureUnavailablePayload(FeatureIds.CALL_AUDIO)
-                            )
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = "通话",
-                                tint = EmKitColors.Ink
-                            )
-                        }
-                        IconButton(onClick = onInfoClick) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "详情",
-                                tint = EmKitColors.Ink
-                            )
+                        if (isMultiSelect) {
+                            TextButton(onClick = { DataLayer.exitMultiSelect(conversationId) }) {
+                                Text("取消", color = EmKitColors.Brand, fontWeight = FontWeight.Medium)
+                            }
+                        } else {
+                            IconButton(onClick = {
+                                EmKit.emitEvent(
+                                    EventNames.FEATURE_UNAVAILABLE,
+                                    FeatureUnavailablePayload(FeatureIds.CALL_AUDIO)
+                                )
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Default.Call,
+                                    contentDescription = "通话",
+                                    tint = EmKitColors.Ink
+                                )
+                            }
+                            IconButton(onClick = onInfoClick) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "详情",
+                                    tint = EmKitColors.Ink
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = EmKitColors.Surface)
@@ -591,8 +650,8 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // 聊天页顶部横幅插槽
-            EmKit.getSlot(SlotIds.CHAT_BANNER)?.invoke(conversationId)
+            // 聊天页顶部横幅插槽（支持多插件叠加渲染，如置顶消息横幅）
+            EmKit.RenderSlot(SlotIds.CHAT_BANNER, conversationId to conversationType)
 
             // 消息列表区（点击空白区域收起键盘与面板）
             LazyColumn(
@@ -621,45 +680,174 @@ fun ChatScreen(
                             ChatTimeDivider(timestampSec = msg.timestamp)
                         }
                         val uploadProgress = uploadProgressMap[msg.localId] ?: uploadProgressMap[msg.messageId]
-                        MessageRow(
-                            message = msg,
-                            senderName = senderName,
-                            showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
-                            uploadProgress = uploadProgress,
-                            downloadProgress = downloadProgressMap[msg.messageId],
-                            isVoicePlaying = playingVoiceId == msg.messageId,
-                            onLongPress = { longPressedMessage = msg },
-                            onAvatarClick = { onAvatarClick(msg.from) },
-                            onRetry = {
-                                scope.launch {
-                                    runCatching {
-                                        EmKit.run(Ops.messageResend, MessageResendInput(msg.messageId))
+                        val isHighlighted = highlightedMessageId == msg.messageId
+                        val isSelected = msg.messageId in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isHighlighted) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(EmKitColors.BrandAccentSoft.copy(alpha = 0.7f))
+                                            .padding(vertical = 4.dp)
+                                    } else {
+                                        Modifier
                                     }
-                                }
-                            },
-                            onLocationClick = {
-                                val loc = msg.location ?: return@MessageRow
-                                scope.launch {
-                                    runCatching {
-                                        EmKit.run(Ops.locationView, LocationViewInput(loc, msg.messageId))
+                                )
+                                .then(
+                                    if (isMultiSelect) {
+                                        Modifier.clickable {
+                                            DataLayer.toggleSelectMessage(conversationId, msg.messageId)
+                                        }
+                                    } else {
+                                        Modifier
                                     }
-                                }
-                            },
-                            onVideoClick = { handleVideoClick(msg) },
-                            onFileClick = { handleFileClick(msg) },
-                            onImageClick = { handleImageClick(msg) },
-                            onVoiceClick = { handleVoiceClick(msg) }
-                        )
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isMultiSelect) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = {
+                                        DataLayer.toggleSelectMessage(conversationId, msg.messageId)
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = EmKitColors.Brand),
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                MessageRow(
+                                    message = msg,
+                                    senderName = senderName,
+                                    showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
+                                    uploadProgress = uploadProgress,
+                                    downloadProgress = downloadProgressMap[msg.messageId],
+                                    isVoicePlaying = playingVoiceId == msg.messageId,
+                                    onLongPress = {
+                                        if (!isMultiSelect) {
+                                            longPressedMessage = msg
+                                        }
+                                    },
+                                    onAvatarClick = { onAvatarClick(msg.from) },
+                                    onRetry = {
+                                        scope.launch {
+                                            runCatching {
+                                                EmKit.run(Ops.messageResend, MessageResendInput(msg.messageId))
+                                            }
+                                        }
+                                    },
+                                    onLocationClick = {
+                                        val loc = msg.location ?: return@MessageRow
+                                        scope.launch {
+                                            runCatching {
+                                                EmKit.run(Ops.locationView, LocationViewInput(loc, msg.messageId))
+                                            }
+                                        }
+                                    },
+                                    onVideoClick = { handleVideoClick(msg) },
+                                    onFileClick = { handleFileClick(msg) },
+                                    onImageClick = { handleImageClick(msg) },
+                                    onVoiceClick = { handleVoiceClick(msg) }
+                                )
+                            }
+                        }
                     }
                 }
                 item { Spacer(modifier = Modifier.height(6.dp)) }
             }
 
-            // 输入框上方插槽（如引用预览）
-            EmKit.getSlot(SlotIds.COMPOSER_TOP)?.invoke(conversationId)
+            // 输入框上方插槽（多插件叠加，如引用预览条）
+            if (!isMultiSelect) {
+                EmKit.RenderSlot(SlotIds.COMPOSER_TOP, conversationId)
+            }
 
             HorizontalDivider(thickness = 0.5.dp, color = EmKitColors.Line)
 
+            // 多选模式底部工具栏：逐条转发 / 合并转发 / 批量删除
+            if (isMultiSelect) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(EmKitColors.Surface)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val hasSelection = selectedIds.isNotEmpty()
+                    TextButton(
+                        enabled = hasSelection,
+                        onClick = {
+                            val orderedIds = messages.filter { it.messageId in selectedIds }.map { it.messageId }
+                            DataLayer.exitMultiSelect(conversationId)
+                            EmKit.navigateToPage(
+                                PageIds.FORWARD_TARGET,
+                                mapOf("messageIds" to orderedIds, "isCombine" to false)
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = "逐条转发",
+                            color = if (hasSelection) EmKitColors.Brand else EmKitColors.Muted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    TextButton(
+                        enabled = hasSelection,
+                        onClick = {
+                            val selectedMsgs = messages.filter { it.messageId in selectedIds }
+                            val orderedIds = selectedMsgs.map { it.messageId }
+                            val combineTitle = if (conversationType == ConversationType.GROUP) {
+                                "群聊的聊天记录"
+                            } else {
+                                "${title ?: conversationId}的聊天记录"
+                            }
+                            val combineSummary = selectedMsgs.take(4).joinToString("\n") { m ->
+                                val sender = users[m.from]?.nickname ?: m.from
+                                "$sender: ${m.toPreviewSummary()}"
+                            }
+                            DataLayer.exitMultiSelect(conversationId)
+                            EmKit.navigateToPage(
+                                PageIds.FORWARD_TARGET,
+                                mapOf(
+                                    "messageIds" to orderedIds,
+                                    "isCombine" to true,
+                                    "combineTitle" to combineTitle,
+                                    "combineSummary" to combineSummary
+                                )
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = "合并转发",
+                            color = if (hasSelection) EmKitColors.Brand else EmKitColors.Muted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    TextButton(
+                        enabled = hasSelection,
+                        onClick = {
+                            val toDelete = selectedIds.toList()
+                            DataLayer.exitMultiSelect(conversationId)
+                            scope.launch {
+                                toDelete.forEach { mid ->
+                                    runCatching { EmKit.run(Ops.messageDelete, MessageDeleteInput(mid)) }
+                                }
+                                EmKit.emitEvent(
+                                    EventNames.FEEDBACK,
+                                    FeedbackPayload("info", "已删除 ${toDelete.size} 条消息")
+                                )
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = "批量删除",
+                            color = if (hasSelection) EmKitColors.Badge else EmKitColors.Muted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            } else {
             // 底部输入栏：语音切换 | 输入框/按住说话 | 表情 | + 或 发送（多行增高时按钮统一底对齐）
             Row(
                 modifier = Modifier
@@ -831,8 +1019,9 @@ fun ChatScreen(
                 }
             }
 
-            // 输入框下方插槽
-            EmKit.getSlot(SlotIds.COMPOSER_BOTTOM)?.invoke(conversationId)
+            // 输入框下方插槽（多插件叠加）
+            EmKit.RenderSlot(SlotIds.COMPOSER_BOTTOM, conversationId)
+            } // 结束非多选模式输入栏
 
             // 常用 Emoji 面板
             if (activePanel == ComposerPanel.EMOJI) {
@@ -1049,7 +1238,7 @@ fun ChatScreen(
                 )
             }
         }
-        val actions = EmKit.resolveActions(ActionListIds.MESSAGE_LONG_PRESS, defaultActions)
+        val actions = EmKit.resolveMessageActions(msg, defaultActions)
         AlertDialog(
             onDismissRequest = { longPressedMessage = null },
             containerColor = EmKitColors.Surface,
@@ -1078,6 +1267,51 @@ fun ChatScreen(
             },
             confirmButton = {
                 TextButton(onClick = { longPressedMessage = null }) { Text("取消", color = EmKitColors.Muted) }
+            }
+        )
+    }
+
+    // 二期：消息编辑弹窗（由 builtin.edit 插件触发）
+    editingTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { DataLayer.setEditingMessage(null) },
+            containerColor = EmKitColors.Surface,
+            title = { Text("编辑消息", color = EmKitColors.Ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = editDraftText,
+                    onValueChange = { editDraftText = it },
+                    label = { Text("消息内容") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editDraftText.trim().isNotEmpty(),
+                    onClick = {
+                        val newText = editDraftText.trim()
+                        DataLayer.setEditingMessage(null)
+                        scope.launch {
+                            runCatching {
+                                EmKit.run(Ops.messageEdit, MessageEditInput(target.messageId, newText))
+                            }.onFailure { err ->
+                                EmKit.emitEvent(
+                                    EventNames.FEEDBACK,
+                                    FeedbackPayload("error", "编辑失败：${err.message}")
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text("保存", color = EmKitColors.Brand, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { DataLayer.setEditingMessage(null) }) {
+                    Text("取消", color = EmKitColors.Muted)
+                }
             }
         )
     }
@@ -1286,8 +1520,8 @@ private fun MessageRow(
                 )
             }
 
-            // 气泡上方插槽
-            EmKit.getSlot(SlotIds.MESSAGE_BUBBLE_TOP)?.invoke(message)
+            // 气泡上方插槽（多插件叠加，如引用块）
+            EmKit.RenderSlot(SlotIds.MESSAGE_BUBBLE_TOP, message)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isSelf && message.status == MessageStatus.FAILED) {
@@ -1357,6 +1591,45 @@ private fun MessageRow(
                             onClick = onVoiceClick,
                             onLongPress = onLongPress
                         )
+                        // 合并转发消息默认兜底卡片（正常情况下由 builtin.forward 注册的全局渲染器接管）
+                        MessageType.COMBINE -> {
+                            Surface(
+                                color = EmKitColors.Surface,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.5.dp, EmKitColors.Line),
+                                modifier = Modifier
+                                    .widthIn(max = 240.dp)
+                                    .combinedClickable(
+                                        onClick = {
+                                            EmKit.navigateToPage(
+                                                PageIds.COMBINE_DETAIL,
+                                                mapOf(
+                                                    "messageId" to message.messageId,
+                                                    "title" to (message.combine?.title ?: "聊天记录")
+                                                )
+                                            )
+                                        },
+                                        onLongClick = onLongPress
+                                    )
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                    Text(
+                                        text = message.combine?.title ?: "聊天记录",
+                                        color = EmKitColors.Ink,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = message.combine?.summary?.takeIf { it.isNotBlank() } ?: "[聊天记录]",
+                                        color = EmKitColors.Muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                         // 文本 / 位置默认样式 / 名片：沿用标准翡翠绿/白底微直角气泡
                         MessageType.TEXT, MessageType.LOCATION, MessageType.USER_CARD -> {
                             Surface(
@@ -1416,9 +1689,9 @@ private fun MessageRow(
             }
 
             // 发送中状态提示与状态/底部插槽（附件消息上传进度已在气泡内展示，避免重复提示）
-            val statusSlot = EmKit.getSlot(SlotIds.MESSAGE_STATUS)
+            val statusSlots = EmKit.getSlots(SlotIds.MESSAGE_STATUS)
             val showInlineSendingText = isSelf && message.status == MessageStatus.SENDING && uploadProgress == null
-            if (showInlineSendingText || statusSlot != null) {
+            if (showInlineSendingText || statusSlots.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 3.dp)
@@ -1430,10 +1703,11 @@ private fun MessageRow(
                             color = EmKitColors.Muted
                         )
                     }
-                    statusSlot?.invoke(message)
+                    EmKit.RenderSlot(SlotIds.MESSAGE_STATUS, message)
                 }
             }
-            EmKit.getSlot(SlotIds.MESSAGE_BUBBLE_BOTTOM)?.invoke(message)
+            // 气泡下方插槽（多插件叠加渲染：表情回应胶囊、话题入口条、译文卡片互不覆盖）
+            EmKit.RenderSlot(SlotIds.MESSAGE_BUBBLE_BOTTOM, message)
         }
 
         if (isSelf) {

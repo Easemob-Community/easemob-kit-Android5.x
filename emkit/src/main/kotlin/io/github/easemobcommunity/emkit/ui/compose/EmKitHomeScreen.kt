@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.easemobcommunity.emkit.catalog.ContactRequestStatus
 import io.github.easemobcommunity.emkit.catalog.ConversationType
+import io.github.easemobcommunity.emkit.catalog.PageIds
+import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 
@@ -61,6 +64,16 @@ private sealed class EmKitRoute {
     data class UserProfile(val userId: String) : EmKitRoute()
     data class GroupDetail(val groupId: String) : EmKitRoute()
     data class GroupMembers(val groupId: String) : EmKitRoute()
+    data class PinnedMessages(val conversationId: String, val type: ConversationType) : EmKitRoute()
+    data class CombineDetail(val messageId: String, val title: String) : EmKitRoute()
+    data class ForwardTarget(
+        val messageIds: List<String>,
+        val isCombine: Boolean,
+        val combineTitle: String,
+        val combineSummary: String
+    ) : EmKitRoute()
+    data class ReportMessage(val messageId: String) : EmKitRoute()
+    data class PluginPage(val pageId: String, val args: Map<String, Any?>) : EmKitRoute()
 }
 
 /**
@@ -81,6 +94,47 @@ fun EmKitHomeScreen(
     val contactRequests by DataLayer.contactRequests.collectAsState()
     val totalUnread = conversations.sumOf { it.unreadCount }
     val pendingRequests = contactRequests.count { it.status == ContactRequestStatus.PENDING }
+
+    // 绑定全局页面导航器，供内置插件与外部插件（如群话题、置顶列表、合并转发详情等）触发跳转
+    DisposableEffect(Unit) {
+        val navigate: (String, Map<String, Any?>) -> Unit = { pageId, args ->
+            when (pageId) {
+                PageIds.PINNED_MESSAGES -> {
+                    val cid = args["conversationId"] as? String ?: ""
+                    val ctype = args["conversationType"] as? ConversationType ?: ConversationType.SINGLE
+                    if (cid.isNotBlank()) backStack.add(EmKitRoute.PinnedMessages(cid, ctype))
+                }
+                PageIds.COMBINE_DETAIL -> {
+                    val mid = args["messageId"] as? String ?: ""
+                    val t = args["title"] as? String ?: "聊天记录"
+                    if (mid.isNotBlank()) backStack.add(EmKitRoute.CombineDetail(mid, t))
+                }
+                PageIds.FORWARD_TARGET -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val ids = (args["messageIds"] as? List<String>).orEmpty()
+                    val isCombine = args["isCombine"] as? Boolean ?: false
+                    val combineTitle = args["combineTitle"] as? String ?: "聊天记录"
+                    val combineSummary = args["combineSummary"] as? String ?: ""
+                    if (ids.isNotEmpty()) {
+                        backStack.add(EmKitRoute.ForwardTarget(ids, isCombine, combineTitle, combineSummary))
+                    }
+                }
+                PageIds.REPORT_MESSAGE -> {
+                    val mid = args["messageId"] as? String ?: ""
+                    if (mid.isNotBlank()) backStack.add(EmKitRoute.ReportMessage(mid))
+                }
+                else -> {
+                    if (EmKit.hasPage(pageId)) {
+                        backStack.add(EmKitRoute.PluginPage(pageId, args))
+                    }
+                }
+            }
+        }
+        EmKit.setPageNavigator(navigate)
+        onDispose {
+            EmKit.setPageNavigator(null)
+        }
+    }
 
     // 处理系统返回键：优先回退内置页面栈
     BackHandler(enabled = backStack.isNotEmpty()) {
@@ -152,6 +206,46 @@ fun EmKitHomeScreen(
                     onMemberClick = { uid -> backStack.add(EmKitRoute.UserProfile(uid)) },
                     modifier = modifier
                 )
+                is EmKitRoute.PinnedMessages -> PinnedMessagesScreen(
+                    conversationId = topRoute.conversationId,
+                    conversationType = topRoute.type,
+                    onBack = { backStack.removeLastOrNull() },
+                    onLocateMessage = { mid ->
+                        DataLayer.requestScrollToMessage(topRoute.conversationId, mid)
+                    },
+                    modifier = modifier
+                )
+                is EmKitRoute.CombineDetail -> CombineDetailScreen(
+                    messageId = topRoute.messageId,
+                    title = topRoute.title,
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = modifier
+                )
+                is EmKitRoute.ForwardTarget -> ForwardTargetScreen(
+                    messageIds = topRoute.messageIds,
+                    isCombine = topRoute.isCombine,
+                    combineTitle = topRoute.combineTitle,
+                    combineSummary = topRoute.combineSummary,
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = modifier
+                )
+                is EmKitRoute.ReportMessage -> ReportMessageScreen(
+                    messageId = topRoute.messageId,
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = modifier
+                )
+                is EmKitRoute.PluginPage -> {
+                    val renderer = EmKit.getPage(topRoute.pageId)
+                    if (renderer != null) {
+                        renderer(
+                            topRoute.args,
+                            { backStack.removeLastOrNull() },
+                            { nextPageId, nextArgs -> EmKit.navigateToPage(nextPageId, nextArgs) }
+                        )
+                    } else {
+                        backStack.removeLastOrNull()
+                    }
+                }
             }
         } else {
             Scaffold(

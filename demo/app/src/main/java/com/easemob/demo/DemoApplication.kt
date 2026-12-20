@@ -41,11 +41,16 @@ import io.github.easemobcommunity.emkit.catalog.EventNames
 import io.github.easemobcommunity.emkit.catalog.FeedbackPayload
 import io.github.easemobcommunity.emkit.catalog.Location
 import io.github.easemobcommunity.emkit.catalog.LocationViewInput
+import io.github.easemobcommunity.emkit.catalog.MessageTranslateInput
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.MessageTypeIds
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.TranslationResult
 import io.github.easemobcommunity.emkit.catalog.User
 import io.github.easemobcommunity.emkit.core.EmKit
+import io.github.easemobcommunity.emkit.plugin.reaction.ReactionPlugin
+import io.github.easemobcommunity.emkit.plugin.thread.ThreadPlugin
+import io.github.easemobcommunity.emkit.plugin.translate.TranslatePlugin
 import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import io.github.easemobcommunity.emkit.sdk.KitConfig
@@ -87,11 +92,35 @@ class DemoApplication : Application() {
         }
         EMClient.getInstance().init(this, options)
 
-        // 2. 接入环信 UIKit 5.x
+        // 2. 接入环信 UIKit 5.x，显式注入表情回应、群话题与消息翻译三个独立插件
         EmKitSdk.setup(
             emClient = EMClient.getInstance(),
             cfg = KitConfig(
-                tokenProvider = { userId -> resolveEasemobToken(userId) }
+                tokenProvider = { userId -> resolveEasemobToken(userId) },
+                plugins = listOf(
+                    ReactionPlugin(),
+                    ThreadPlugin(),
+                    TranslatePlugin(
+                        targetLanguages = listOf("zh-Hans"),
+                        // 优先调用环信 SDK 翻译服务；若当前 AppKey 未开通翻译增值服务则优雅回退示例译文便于演示
+                        translateProvider = { message, langs ->
+                            val targetLang = langs.firstOrNull() ?: "zh-Hans"
+                            runCatching {
+                                EmKit.run(
+                                    Ops.messageTranslate,
+                                    MessageTranslateInput(message.messageId, langs)
+                                ).result
+                            }.getOrElse {
+                                val src = message.text.orEmpty()
+                                TranslationResult(
+                                    messageId = message.messageId,
+                                    languageCode = targetLang,
+                                    translatedText = "[示例译文·$targetLang] $src"
+                                )
+                            }
+                        }
+                    )
+                )
             )
         )
 

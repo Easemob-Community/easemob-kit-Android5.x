@@ -33,14 +33,19 @@ import io.github.easemobcommunity.emkit.sdk.DataLayer
  */
 object BuiltinPlugins {
 
-    /** 返回一期全部默认内置插件 */
+    /** 返回一期与二期全部默认内置插件 */
     fun all(): List<EmKitPlugin> = listOf(
         BuiltinLocationPlugin(),
         BuiltinCardPlugin(),
         BuiltinFilePlugin(),
         BuiltinMediaPlugin(),
         BuiltinVoicePlugin(),
-        BuiltinCommonPlugin()
+        BuiltinCommonPlugin(),
+        BuiltinQuotePlugin(),
+        BuiltinEditPlugin(),
+        BuiltinPinPlugin(),
+        BuiltinForwardPlugin(),
+        BuiltinReportPlugin()
     )
 }
 

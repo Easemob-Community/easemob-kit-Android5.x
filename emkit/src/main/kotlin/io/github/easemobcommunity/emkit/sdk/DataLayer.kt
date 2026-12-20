@@ -2,6 +2,8 @@ package io.github.easemobcommunity.emkit.sdk
 
 import com.hyphenate.EMCallBack
 import com.hyphenate.EMValueCallBack
+import com.hyphenate.chat.EMChatThread
+import com.hyphenate.chat.EMCombineMessageBody
 import com.hyphenate.chat.EMConversation
 import com.hyphenate.chat.EMCustomMessageBody
 import com.hyphenate.chat.EMFileMessageBody
@@ -9,11 +11,14 @@ import com.hyphenate.chat.EMGroup
 import com.hyphenate.chat.EMImageMessageBody
 import com.hyphenate.chat.EMLocationMessageBody
 import com.hyphenate.chat.EMMessage
+import com.hyphenate.chat.EMMessageReaction
 import com.hyphenate.chat.EMNormalFileMessageBody
 import com.hyphenate.chat.EMTextMessageBody
 import com.hyphenate.chat.EMVideoMessageBody
 import com.hyphenate.chat.EMVoiceMessageBody
 import io.github.easemobcommunity.emkit.catalog.Attachment
+import io.github.easemobcommunity.emkit.catalog.ChatThreadInfo
+import io.github.easemobcommunity.emkit.catalog.CombineBody
 import io.github.easemobcommunity.emkit.catalog.ContactRequest
 import io.github.easemobcommunity.emkit.catalog.ContactRequestStatus
 import io.github.easemobcommunity.emkit.catalog.Conversation
@@ -27,6 +32,10 @@ import io.github.easemobcommunity.emkit.catalog.MessageDirection
 import io.github.easemobcommunity.emkit.catalog.MessageStatus
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.MessageTypeIds
+import io.github.easemobcommunity.emkit.catalog.PinnedMessageInfo
+import io.github.easemobcommunity.emkit.catalog.QuoteRef
+import io.github.easemobcommunity.emkit.catalog.ReactionItem
+import io.github.easemobcommunity.emkit.catalog.TranslationResult
 import io.github.easemobcommunity.emkit.catalog.User
 import io.github.easemobcommunity.emkit.catalog.UserCard
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +87,46 @@ object DataLayer {
     private val _uploadProgressFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
     val uploadProgressFlow: StateFlow<Map<String, Int>> = _uploadProgressFlow.asStateFlow()
 
+    // ---- 二期：置顶消息表（conversationId -> 置顶信息列表，按 pinnedAt 降序） ----
+    private val _pinnedMessages = MutableStateFlow<Map<String, List<PinnedMessageInfo>>>(emptyMap())
+    val pinnedMessages: StateFlow<Map<String, List<PinnedMessageInfo>>> = _pinnedMessages.asStateFlow()
+
+    // ---- 二期：表情回应表（messageId -> 回应汇总列表） ----
+    private val _reactions = MutableStateFlow<Map<String, List<ReactionItem>>>(emptyMap())
+    val reactions: StateFlow<Map<String, List<ReactionItem>>> = _reactions.asStateFlow()
+
+    // ---- 二期：群话题表（groupId -> 话题列表；threadId -> 话题详情） ----
+    private val _threads = MutableStateFlow<Map<String, List<ChatThreadInfo>>>(emptyMap())
+    val threads: StateFlow<Map<String, List<ChatThreadInfo>>> = _threads.asStateFlow()
+
+    private val _threadById = MutableStateFlow<Map<String, ChatThreadInfo>>(emptyMap())
+    val threadById: StateFlow<Map<String, ChatThreadInfo>> = _threadById.asStateFlow()
+
+    // ---- 二期：消息译文缓存（messageId -> TranslationResult） ----
+    private val _translations = MutableStateFlow<Map<String, TranslationResult>>(emptyMap())
+    val translations: StateFlow<Map<String, TranslationResult>> = _translations.asStateFlow()
+
+    // ---- 二期插件交互共享状态 ----
+    /** 各会话当前正在引用的原消息（conversationId -> Message） */
+    private val _quotingMessages = MutableStateFlow<Map<String, Message>>(emptyMap())
+    val quotingMessages: StateFlow<Map<String, Message>> = _quotingMessages.asStateFlow()
+
+    /** 当前正在编辑的文本消息（非 null 时展示编辑弹窗） */
+    private val _editingMessage = MutableStateFlow<Message?>(null)
+    val editingMessage: StateFlow<Message?> = _editingMessage.asStateFlow()
+
+    /** 各会话是否处于多选模式（conversationId -> Boolean） */
+    private val _multiSelectActive = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val multiSelectActive: StateFlow<Map<String, Boolean>> = _multiSelectActive.asStateFlow()
+
+    /** 各会话多选已勾选的消息 ID 集合（conversationId -> Set<messageId>） */
+    private val _selectedMessageIds = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val selectedMessageIds: StateFlow<Map<String, Set<String>>> = _selectedMessageIds.asStateFlow()
+
+    /** 滚动定位原消息请求（conversationId to targetMessageId，用于点击引用块回跳） */
+    private val _scrollToMessageRequest = MutableStateFlow<Pair<String, String>?>(null)
+    val scrollToMessageRequest: StateFlow<Pair<String, String>?> = _scrollToMessageRequest.asStateFlow()
+
     // 本地 id -> 服务端 id 映射表
     private val localToServerId = mutableMapOf<String, String>()
 
@@ -95,6 +144,16 @@ object DataLayer {
         _groupMembers.value = emptyMap()
         _users.value = emptyMap()
         _uploadProgressFlow.value = emptyMap()
+        _pinnedMessages.value = emptyMap()
+        _reactions.value = emptyMap()
+        _threads.value = emptyMap()
+        _threadById.value = emptyMap()
+        _translations.value = emptyMap()
+        _quotingMessages.value = emptyMap()
+        _editingMessage.value = null
+        _multiSelectActive.value = emptyMap()
+        _selectedMessageIds.value = emptyMap()
+        _scrollToMessageRequest.value = null
         localToServerId.clear()
         activeConversationKey = null
     }
@@ -373,6 +432,268 @@ object DataLayer {
 
     /** 获取单个用户资料 */
     fun getUser(userId: String): User? = _users.value[userId]
+
+    // ======================== 二期：消息编辑 / 置顶 / 回应 / 话题 / 译文 ========================
+
+    /** 幂等更新指定消息的编辑态与最新文本内容 */
+    fun updateMessageEdited(messageId: String, newText: String, editedAt: Int) {
+        val updated = _messageWindows.value.mapValues { (_, list) ->
+            var changed = false
+            val next = list.map { m ->
+                if (m.messageId == messageId || m.localId == messageId) {
+                    changed = true
+                    m.copy(text = newText, isEdited = true, editedAt = editedAt)
+                } else m
+            }
+            if (changed) next else list
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 覆盖设置指定会话的置顶消息列表，并同步刷新消息窗口内对应消息的 isPinned 标记 */
+    fun setPinnedMessages(conversationId: String, items: List<PinnedMessageInfo>) {
+        val sorted = items.distinctBy { it.messageId }.sortedByDescending { it.pinnedAt }
+        _pinnedMessages.value = _pinnedMessages.value + (conversationId to sorted)
+        val pinnedSet = sorted.map { it.messageId }.toSet()
+        syncPinnedFlagInWindows(conversationId, pinnedSet)
+    }
+
+    /** 幂等新增或更新一条置顶消息 */
+    fun addPinnedMessage(info: PinnedMessageInfo) {
+        val current = _pinnedMessages.value[info.conversationId].orEmpty()
+            .filterNot { it.messageId == info.messageId }
+        val next = (listOf(info) + current).sortedByDescending { it.pinnedAt }
+        _pinnedMessages.value = _pinnedMessages.value + (info.conversationId to next)
+        syncPinnedFlagInWindows(info.conversationId, next.map { it.messageId }.toSet())
+    }
+
+    /** 幂等移除一条置顶消息 */
+    fun removePinnedMessage(conversationId: String, messageId: String) {
+        val current = _pinnedMessages.value[conversationId].orEmpty()
+        val next = current.filterNot { it.messageId == messageId }
+        _pinnedMessages.value = _pinnedMessages.value + (conversationId to next)
+        syncPinnedFlagInWindows(conversationId, next.map { it.messageId }.toSet())
+    }
+
+    /** 查询指定会话的置顶消息列表 */
+    fun getPinnedMessages(conversationId: String): List<PinnedMessageInfo> =
+        _pinnedMessages.value[conversationId].orEmpty()
+
+    /** 判断指定消息是否处于置顶状态 */
+    fun isMessagePinned(conversationId: String, messageId: String): Boolean =
+        _pinnedMessages.value[conversationId].orEmpty().any { it.messageId == messageId }
+
+    private fun syncPinnedFlagInWindows(conversationId: String, pinnedIds: Set<String>) {
+        val updated = _messageWindows.value.mapValues { (key, list) ->
+            if (!key.endsWith(":$conversationId")) list
+            else list.map { m ->
+                val pinned = m.messageId in pinnedIds
+                if (m.isPinned == pinned) m else m.copy(isPinned = pinned)
+            }
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 幂等设置单条消息的表情回应汇总，并同步刷新消息窗口内的 reactions 字段 */
+    fun setMessageReactions(messageId: String, items: List<ReactionItem>) {
+        val nonEmpty = items.filter { it.count > 0 }
+        _reactions.value = if (nonEmpty.isEmpty()) {
+            _reactions.value - messageId
+        } else {
+            _reactions.value + (messageId to nonEmpty)
+        }
+        val updated = _messageWindows.value.mapValues { (_, list) ->
+            var changed = false
+            val next = list.map { m ->
+                if (m.messageId == messageId) {
+                    changed = true
+                    m.copy(reactions = nonEmpty.ifEmpty { null })
+                } else m
+            }
+            if (changed) next else list
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 查询指定消息的表情回应汇总 */
+    fun getMessageReactions(messageId: String): List<ReactionItem> =
+        _reactions.value[messageId].orEmpty()
+
+    /** 本地乐观更新单条消息的表情回应（添加/移除） */
+    fun applyLocalReactionChange(messageId: String, reaction: String, add: Boolean, selfUserId: String) {
+        val list = _reactions.value[messageId].orEmpty().toMutableList()
+        val idx = list.indexOfFirst { it.reaction == reaction }
+        if (add) {
+            if (idx >= 0) {
+                val old = list[idx]
+                if (!old.isAddedBySelf) {
+                    val users = (old.userList + selfUserId).filter { it.isNotBlank() }.distinct()
+                    list[idx] = old.copy(count = old.count + 1, isAddedBySelf = true, userList = users)
+                }
+            } else {
+                list.add(
+                    ReactionItem(
+                        reaction = reaction,
+                        count = 1,
+                        isAddedBySelf = true,
+                        userList = if (selfUserId.isNotBlank()) listOf(selfUserId) else emptyList()
+                    )
+                )
+            }
+        } else {
+            if (idx >= 0) {
+                val old = list[idx]
+                if (old.isAddedBySelf) {
+                    val newCount = (old.count - 1).coerceAtLeast(0)
+                    if (newCount == 0) {
+                        list.removeAt(idx)
+                    } else {
+                        list[idx] = old.copy(
+                            count = newCount,
+                            isAddedBySelf = false,
+                            userList = old.userList.filterNot { it == selfUserId }
+                        )
+                    }
+                }
+            }
+        }
+        setMessageReactions(messageId, list)
+    }
+
+    /** 批量幂等写入群话题列表 */
+    fun upsertThreads(groupId: String, items: List<ChatThreadInfo>) {
+        if (items.isEmpty()) return
+        val existingMap = _threads.value[groupId].orEmpty().associateBy { it.threadId }.toMutableMap()
+        val byIdMap = _threadById.value.toMutableMap()
+        for (t in items) {
+            existingMap[t.threadId] = t
+            byIdMap[t.threadId] = t
+        }
+        _threads.value = _threads.value + (groupId to existingMap.values.sortedByDescending { it.lastMessageAt ?: it.createdAt })
+        _threadById.value = byIdMap
+        syncThreadInfoInWindows(items)
+    }
+
+    /** 幂等写入单个群话题 */
+    fun upsertThread(thread: ChatThreadInfo) = upsertThreads(thread.parentId, listOf(thread))
+
+    /** 幂等移除指定群话题 */
+    fun removeThread(groupId: String, threadId: String) {
+        val next = _threads.value[groupId].orEmpty().filterNot { it.threadId == threadId }
+        _threads.value = _threads.value + (groupId to next)
+        _threadById.value = _threadById.value - threadId
+    }
+
+    /** 获取指定群组的话题列表 */
+    fun getThreadsForGroup(groupId: String): List<ChatThreadInfo> =
+        _threads.value[groupId].orEmpty()
+
+    /** 根据 threadId 获取话题详情 */
+    fun getThread(threadId: String): ChatThreadInfo? = _threadById.value[threadId]
+
+    private fun syncThreadInfoInWindows(threads: List<ChatThreadInfo>) {
+        val byMsgId = threads.filter { it.messageId.isNotBlank() }.associateBy { it.messageId }
+        if (byMsgId.isEmpty()) return
+        val updated = _messageWindows.value.mapValues { (_, list) ->
+            var changed = false
+            val next = list.map { m ->
+                val info = byMsgId[m.messageId]
+                if (info != null && m.threadInfo != info) {
+                    changed = true
+                    m.copy(threadInfo = info)
+                } else m
+            }
+            if (changed) next else list
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 缓存单条消息的译文结果，并同步刷新消息窗口内的 translation 字段 */
+    fun setTranslation(result: TranslationResult) {
+        _translations.value = _translations.value + (result.messageId to result)
+        val updated = _messageWindows.value.mapValues { (_, list) ->
+            var changed = false
+            val next = list.map { m ->
+                if (m.messageId == result.messageId) {
+                    changed = true
+                    m.copy(translation = result)
+                } else m
+            }
+            if (changed) next else list
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 收起并清除单条消息的展示译文 */
+    fun clearTranslation(messageId: String) {
+        if (!_translations.value.containsKey(messageId)) return
+        _translations.value = _translations.value - messageId
+        val updated = _messageWindows.value.mapValues { (_, list) ->
+            var changed = false
+            val next = list.map { m ->
+                if (m.messageId == messageId && m.translation != null) {
+                    changed = true
+                    m.copy(translation = null)
+                } else m
+            }
+            if (changed) next else list
+        }
+        _messageWindows.value = updated
+    }
+
+    /** 查询指定消息已缓存的译文 */
+    fun getTranslation(messageId: String): TranslationResult? = _translations.value[messageId]
+
+    // ---- 二期插件交互共享状态读写 ----
+
+    /** 设置指定会话当前正在引用的原消息 */
+    fun setQuotingMessage(conversationId: String, message: Message) {
+        _quotingMessages.value = _quotingMessages.value + (conversationId to message)
+    }
+
+    /** 清除指定会话的引用回复草稿 */
+    fun clearQuotingMessage(conversationId: String) {
+        if (!_quotingMessages.value.containsKey(conversationId)) return
+        _quotingMessages.value = _quotingMessages.value - conversationId
+    }
+
+    /** 获取指定会话当前正在引用的原消息 */
+    fun getQuotingMessage(conversationId: String): Message? = _quotingMessages.value[conversationId]
+
+    /** 设置或清除当前正在编辑的文本消息 */
+    fun setEditingMessage(message: Message?) {
+        _editingMessage.value = message
+    }
+
+    /** 进入指定会话的多选模式，并可预勾选触发长按的消息 */
+    fun enterMultiSelect(conversationId: String, initialMessageId: String? = null) {
+        _multiSelectActive.value = _multiSelectActive.value + (conversationId to true)
+        val initial = if (!initialMessageId.isNullOrBlank()) setOf(initialMessageId) else emptySet()
+        _selectedMessageIds.value = _selectedMessageIds.value + (conversationId to initial)
+    }
+
+    /** 退出指定会话的多选模式并清空勾选集合 */
+    fun exitMultiSelect(conversationId: String) {
+        _multiSelectActive.value = _multiSelectActive.value - conversationId
+        _selectedMessageIds.value = _selectedMessageIds.value - conversationId
+    }
+
+    /** 切换多选模式下某条消息的勾选状态 */
+    fun toggleSelectMessage(conversationId: String, messageId: String) {
+        val current = _selectedMessageIds.value[conversationId].orEmpty()
+        val next = if (messageId in current) current - messageId else current + messageId
+        _selectedMessageIds.value = _selectedMessageIds.value + (conversationId to next)
+    }
+
+    /** 请求聊天页滚动定位到指定消息（用于点击引用块回跳原消息） */
+    fun requestScrollToMessage(conversationId: String, messageId: String) {
+        _scrollToMessageRequest.value = conversationId to messageId
+    }
+
+    /** 消费并清空滚动定位请求 */
+    fun clearScrollToMessageRequest() {
+        _scrollToMessageRequest.value = null
+    }
 }
 
 // ======================== SDK 类型转换工具 ========================
@@ -412,6 +733,7 @@ fun EMMessage.toKitMessage(convType: ConversationType, overrideLocalId: String? 
     var attachment: Attachment? = null
     var location: Location? = null
     var card: UserCard? = null
+    var combine: CombineBody? = null
 
     when (type) {
         EMMessage.Type.TXT -> {
@@ -497,11 +819,58 @@ fun EMMessage.toKitMessage(convType: ConversationType, overrideLocalId: String? 
                 textContent = "[自定义消息: ${custom?.event() ?: "unknown"}]"
             }
         }
+        EMMessage.Type.COMBINE -> {
+            kitType = MessageType.COMBINE
+            val comb = body as? EMCombineMessageBody
+            combine = CombineBody(
+                title = comb?.title?.takeIf { it.isNotBlank() } ?: "聊天记录",
+                summary = comb?.summary.orEmpty(),
+                compatibleText = comb?.compatibleText?.takeIf { it.isNotBlank() },
+                remoteUrl = comb?.remoteUrl?.takeIf { it.isNotBlank() },
+                secret = comb?.secret?.takeIf { it.isNotBlank() },
+                localPath = comb?.localUrl?.takeIf { it.isNotBlank() }
+            )
+        }
         else -> {
             kitType = MessageType.TEXT
             textContent = "[暂不支持的消息类型]"
         }
     }
+
+    // 解析 ext["msgQuote"] 引用回复元数据
+    val quoteRef = parseQuoteRefJson(extMap["msgQuote"])
+
+    // 解析消息编辑态（基于环信 SDK operationCount / operationTime）
+    val opCount = runCatching { body?.operationCount() ?: 0 }.getOrDefault(0)
+    val opTime = runCatching { body?.operationTime() ?: 0L }.getOrDefault(0L)
+    val isEdited = if (opCount > 0) true else null
+    val editedAt = if (opCount > 0 && opTime > 0L) millisToEpochSeconds(opTime) else null
+
+    // 解析消息置顶态
+    val isPinned = runCatching { pinnedInfo() != null }.getOrDefault(false).takeIf { it }
+
+    // 解析消息表情回应汇总
+    val kitReactions = runCatching {
+        messageReaction?.map { it.toKitReaction() }?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    // 解析群消息绑定的话题概览
+    val kitThreadInfo = runCatching { chatThread?.toKitThreadInfo() }.getOrNull()
+
+    // 解析文本消息自带的译文缓存
+    val kitTranslation = runCatching {
+        val txtBody = body as? EMTextMessageBody
+        val firstTrans = txtBody?.translations?.firstOrNull()
+        if (firstTrans != null && !firstTrans.translationText.isNullOrBlank()) {
+            TranslationResult(
+                messageId = msgId,
+                languageCode = firstTrans.languageCode.orEmpty(),
+                translatedText = firstTrans.translationText.orEmpty()
+            )
+        } else {
+            DataLayer.getTranslation(msgId)
+        }
+    }.getOrNull()
 
     val direction = if (direct() == EMMessage.Direct.SEND) {
         MessageDirection.SEND
@@ -528,11 +897,133 @@ fun EMMessage.toKitMessage(convType: ConversationType, overrideLocalId: String? 
         attachment = attachment,
         location = location,
         card = card,
+        combine = combine,
+        quote = quoteRef,
+        isEdited = isEdited,
+        editedAt = editedAt,
+        isPinned = isPinned,
+        reactions = kitReactions,
+        threadInfo = kitThreadInfo,
+        translation = kitTranslation,
         timestamp = millisToEpochSeconds(msgTime),
         localTimestamp = millisToEpochSeconds(localTime()),
         status = kitStatus,
         direction = direction,
         ext = extMap
+    )
+}
+
+/** 转义 JSON 字符串中的特殊字符 */
+private fun escapeJsonString(value: String): String = buildString(value.length + 8) {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> append(ch)
+        }
+    }
+}
+
+/** 轻量解析扁平 JSON 对象中的字符串字段（纯 Kotlin 实现，兼容 JVM 单元测试与 Android 真机） */
+private fun parseFlatJsonStringMap(raw: String): Map<String, String> {
+    val result = mutableMapOf<String, String>()
+    val regex = Regex("\"([^\"]+)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+    regex.findAll(raw).forEach { match ->
+        val key = match.groupValues[1]
+        val escapedVal = match.groupValues[2]
+        val unescaped = buildString(escapedVal.length) {
+            var i = 0
+            while (i < escapedVal.length) {
+                val c = escapedVal[i]
+                if (c == '\\' && i + 1 < escapedVal.length) {
+                    when (val next = escapedVal[i + 1]) {
+                        '\\' -> append('\\')
+                        '"' -> append('"')
+                        'n' -> append('\n')
+                        'r' -> append('\r')
+                        't' -> append('\t')
+                        else -> append(next)
+                    }
+                    i += 2
+                } else {
+                    append(c)
+                    i += 1
+                }
+            }
+        }
+        result[key] = unescaped
+    }
+    return result
+}
+
+/** 将 QuoteRef 序列化为标准 msgQuote JSON 字符串（写入消息扩展字段） */
+fun encodeQuoteRefJson(quote: QuoteRef): String {
+    val id = escapeJsonString(quote.msgId)
+    val sender = escapeJsonString(quote.msgSender)
+    val type = escapeJsonString(quote.msgType.value)
+    val preview = escapeJsonString(quote.msgPreview)
+    return """{"msgID":"$id","msgId":"$id","msgSender":"$sender","msgType":"$type","msgPreview":"$preview"}"""
+}
+
+/** 从消息扩展字段 msgQuote JSON 字符串反序列化为 QuoteRef */
+fun parseQuoteRefJson(raw: String?): QuoteRef? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val map = parseFlatJsonStringMap(raw)
+        val msgId = map["msgID"].orEmpty().ifBlank { map["msgId"].orEmpty() }
+        if (msgId.isBlank()) return null
+        val sender = map["msgSender"].orEmpty()
+        val typeRaw = map["msgType"].orEmpty().ifBlank { MessageType.TEXT.value }
+        val msgType = MessageType.entries.find { it.value.equals(typeRaw, ignoreCase = true) }
+            ?: MessageType.TEXT
+        val preview = map["msgPreview"].orEmpty()
+        QuoteRef(
+            msgId = msgId,
+            msgSender = sender,
+            msgType = msgType,
+            msgPreview = preview
+        )
+    }.getOrNull()
+}
+
+/** SDK EMMessageReaction -> Kit ReactionItem */
+fun EMMessageReaction.toKitReaction(): ReactionItem = ReactionItem(
+    reaction = reaction.orEmpty(),
+    count = userCount,
+    isAddedBySelf = isAddedBySelf,
+    userList = userList?.toList().orEmpty()
+)
+
+/** SDK EMChatThread -> Kit ChatThreadInfo */
+fun EMChatThread.toKitThreadInfo(): ChatThreadInfo {
+    val lastMsg = lastMessage
+    val lastPreview = lastMsg?.let { msg ->
+        when (msg.type) {
+            EMMessage.Type.TXT -> (msg.body as? EMTextMessageBody)?.message.orEmpty()
+            EMMessage.Type.IMAGE -> "[图片]"
+            EMMessage.Type.VOICE -> "[语音]"
+            EMMessage.Type.VIDEO -> "[视频]"
+            EMMessage.Type.FILE -> "[文件]"
+            EMMessage.Type.LOCATION -> "[位置]"
+            EMMessage.Type.COMBINE -> "[聊天记录]"
+            else -> "[消息]"
+        }
+    }
+    return ChatThreadInfo(
+        threadId = chatThreadId.orEmpty(),
+        threadName = chatThreadName.orEmpty(),
+        parentId = parentId.orEmpty(),
+        messageId = messageId.orEmpty(),
+        ownerId = owner?.takeIf { it.isNotBlank() },
+        messageCount = messageCount,
+        memberCount = memberCount,
+        createdAt = millisToEpochSeconds(createAt),
+        lastMessagePreview = lastPreview,
+        lastMessageFrom = lastMsg?.from?.takeIf { it.isNotBlank() },
+        lastMessageAt = lastMsg?.let { millisToEpochSeconds(it.msgTime) }
     )
 }
 

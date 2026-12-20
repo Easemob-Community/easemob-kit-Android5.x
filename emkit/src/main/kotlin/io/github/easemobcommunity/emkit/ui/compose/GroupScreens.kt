@@ -69,6 +69,7 @@ import io.github.easemobcommunity.emkit.catalog.GroupRemoveMembersInput
 import io.github.easemobcommunity.emkit.catalog.GroupSetAdminInput
 import io.github.easemobcommunity.emkit.catalog.GroupTransferOwnerInput
 import io.github.easemobcommunity.emkit.catalog.Ops
+import io.github.easemobcommunity.emkit.catalog.PageIds
 import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
 import io.github.easemobcommunity.emkit.sdk.EmKitSdk
@@ -582,7 +583,15 @@ fun GroupDetailScreen(
 
             OutlinedButton(
                 onClick = {
-                    EmKit.emitEvent(EventNames.FEATURE_UNAVAILABLE, FeatureUnavailablePayload(FeatureIds.MESSAGE_THREAD))
+                    // 若已安装群话题插件（注册了 PageIds.THREAD_LIST），直接进入群话题列表；否则发出功能暂未开放事件
+                    if (EmKit.hasPage(PageIds.THREAD_LIST)) {
+                        EmKit.navigateToPage(
+                            PageIds.THREAD_LIST,
+                            mapOf("groupId" to groupId, "groupName" to (group?.name ?: groupId))
+                        )
+                    } else {
+                        EmKit.emitEvent(EventNames.FEATURE_UNAVAILABLE, FeatureUnavailablePayload(FeatureIds.MESSAGE_THREAD))
+                    }
                 },
                 border = BorderStroke(1.dp, EmKitColors.Line),
                 shape = RoundedCornerShape(10.dp),

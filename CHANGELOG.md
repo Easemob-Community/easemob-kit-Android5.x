@@ -2,6 +2,31 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.3.0] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.0`（二期全量交付）
+- **修改内容**：
+  1. **核心扩展点与 SDK 5.2.1 二期全量适配（`EmKit.kt`、`EmPlugin.kt`、`DataLayer.kt`、`EmKitSdk.kt`）**：
+     - 同步最新 `Catalog.kt`（`v0.2.0` 契约），升级 `SlotIds` 支持多插件叠加渲染（`EmKit.RenderSlot` / `getSlots`）不互相覆盖，声明 `replaces` 时自动清理被替换插件旧插槽与菜单定制器；
+     - 扩展 `EmPluginApi` 增加 `registerSlot`、`customizeMessageActions`、`registerPage`、`addBeforeSendMiddleware`、`addAfterReceiveMiddleware` 与 `onEvent`；
+     - 扩展 `DataLayer` 支持 `COMBINE` 合并转发消息体（摘要 `[聊天记录]`）、`ext["msgQuote"]` 纯 Kotlin JSON 编解码、编辑态（`isEdited`/`editedAt`）、置顶消息表、表情回应汇总表、群话题表、译文缓存以及引用/多选/编辑/滚动定位交互状态；
+     - 在 `EmKitSdk` 注册全部二期默认 Op：`message.edit`、`message.pin` / `unpin` / `loadPinned`、`message.forward` / `forwardCombine` / `downloadCombine`、`message.report`（兼容 5.2.1 无公开 `asyncReportMessage` 的优雅降级与宿主 `override`）、`message.reactionAdd` / `reactionRemove` / `reactionList` / `reactionDetail`、`message.translate`、`thread.create` / `loadList` / `fetchDetail` / `updateName` / `leave` / `destroy`，并挂载 `onMessageContentChanged`、`onMessagePinChanged`、`onReactionChanged` 与 `EMChatThreadChangeListener` 实时回调监听。
+  2. **5 个二期内置插件与配套页面（`Phase2BuiltinPlugins.kt`、`Phase2Screens.kt`、`ChatScreen.kt`、`EmKitHomeScreen.kt`）**：
+     - `builtin.quote`：输入框引用预览条、`beforeSend` 写 `ext["msgQuote"]`、气泡顶引用块点击回跳并高亮原消息；
+     - `builtin.edit`：己方文本编辑弹窗调用 `Ops.messageEdit`、气泡下方「已编辑」标注；
+     - `builtin.pin`：长按置顶/取消置顶、聊天页顶部置顶横幅与 `PinnedMessagesScreen` 列表页；
+     - `builtin.forward`：单条转发、多选复选框与底部工具栏（逐条转发/合并转发/批量删除）、`COMBINE` 合并转发卡片渲染器、`CombineDetailScreen` 与 `ForwardTargetScreen`；
+     - `builtin.report`：`ReportMessageScreen` 分类举报页与 `Ops.messageReport`。
+  3. **3 个独立外部插件 AAR 子模块（`settings.gradle.kts`）**：
+     - `:emkit-reaction`（`plugin.reaction`）：快捷表情栏、气泡下方回应胶囊（计数/己方高亮/单击切换/长按查看成员详情）；
+     - `:emkit-thread`（`plugin.thread`）：群消息话题入口条、群详情「群话题」入口、`ThreadListScreen` 与 `ThreadChatScreen`；
+     - `:emkit-translate`（`plugin.translate`）：支持 `translateProvider` 自定义接管（默认走环信 SDK，未开通时优雅提示）与气泡下方译文卡片（含收起按钮）。
+  4. **Demo 完整接入与验证（`demo/`）**：
+     - 在 `demo/settings.gradle.kts` 与 `demo/app/build.gradle.kts` 引入三个独立插件模块，在 `DemoApplication.kt` 中通过 `KitConfig.plugins` 显式注入 `ReactionPlugin`、`ThreadPlugin` 与 `TranslatePlugin`（优先环信 SDK，未开通时回退示例译文）；
+     - 补齐 `:emkit`（`Phase2UnitTest`）及三个插件模块的 JVM 单元测试，根目录 `./gradlew test` 与 `demo/` 下 `./gradlew assembleDebug` 全部通过。
+
 ## [0.2.5] - 2026-12-20
 
 - **修改人**：dujiepeng

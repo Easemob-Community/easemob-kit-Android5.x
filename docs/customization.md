@@ -1,6 +1,6 @@
 # 环信 UIKit 5.x for Android 自定义与扩展指南
 
-本文档面向需要深度定制视觉样式、交互菜单、局部 UI、业务流程或开发独立插件的 Android 开发者。所有示例代码均基于 `io.github.easemobcommunity:emkit:0.2.5` 真实公开 API 编写。
+本文档面向需要深度定制视觉样式、交互菜单、局部 UI、业务流程或开发独立插件的 Android 开发者。所有示例代码均基于 `io.github.easemobcommunity:emkit:0.3.0` 真实公开 API 编写。
 
 ---
 
@@ -578,7 +578,14 @@ DataLayer.upsertUsers(
 新能力（第三方地图、表情回应、翻译、音视频通话等）推荐封装为独立 `EmKitPlugin`，通过 `KitConfig.plugins` 显式注入：
 
 - **加载顺序**：内置插件（`BuiltinPlugins.all()`）→ 宿主插件（按 `KitConfig.plugins` 列表顺序）→ 宿主后续直接调用的 `EmKit.override` / `intercept` / `customizeActions`（优先级最高）。
-- **内置插件 ID（`BuiltinPluginIds`）**：`LOCATION`（`builtin.location`）、`CARD`（`builtin.card`）、`FILE`（`builtin.file`）、`MEDIA`（`builtin.media`）、`VOICE`（`builtin.voice`）及通用插件 `builtin.common`。
+- **内置插件 ID（`BuiltinPluginIds`）**：
+  - 一期：`LOCATION`（`builtin.location`）、`CARD`（`builtin.card`）、`FILE`（`builtin.file`）、`MEDIA`（`builtin.media`）、`VOICE`（`builtin.voice`）及通用插件 `builtin.common`。
+  - 二期：`QUOTE`（`builtin.quote`）、`EDIT`（`builtin.edit`）、`PIN`（`builtin.pin`）、`FORWARD`（`builtin.forward`）、`REPORT`（`builtin.report`）。
+- **官方独立外部插件 AAR**：
+  - `io.github.easemobcommunity:emkit-reaction`（`ReactionPlugin`，`id = "plugin.reaction"`）：快捷表情栏、气泡下方回应胶囊与回应成员详情弹窗；
+  - `io.github.easemobcommunity:emkit-thread`（`ThreadPlugin`，`id = "plugin.thread"`）：群消息话题入口条、群详情「群话题」入口、`ThreadListScreen` 与 `ThreadChatScreen`；
+  - `io.github.easemobcommunity:emkit-translate`（`TranslatePlugin`，`id = "plugin.translate"`）：支持 `translateProvider` 自定义接管与气泡下方译文卡片。
+- **多插件插槽叠加**：`SlotIds` 已支持多插件按注册顺序叠加渲染（例如 `ReactionPlugin`、`ThreadPlugin` 与 `TranslatePlugin` 同时向 `SlotIds.MESSAGE_BUBBLE_BOTTOM` 注册互不覆盖）；声明 `replaces` 时会自动清理被替换插件的旧插槽与消息菜单定制器。
 
 ### 2. 示例：编写高德地图插件替换内置位置插件
 
