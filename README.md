@@ -160,7 +160,7 @@ dependencies {
 将本仓库克隆到宿主项目同级目录后，在宿主项目根目录的 `settings.gradle.kts` 中加入：
 
 ```kotlin
-includeBuild("../easemob-uikit-Android5.x") {
+includeBuild("../easemob-kit-Android5.x") {
     dependencySubstitution {
         substitute(module("io.github.easemobcommunity:emkit")).using(project(":emkit"))
         substitute(module("io.github.easemobcommunity:emkit-reaction")).using(project(":emkit-reaction"))
@@ -202,7 +202,7 @@ dependencies {
 ### 方式三：本地源码打包 AAR
 
 ```bash
-cd easemob-uikit-Android5.x
+cd easemob-kit-Android5.x
 ./gradlew :emkit:assembleRelease
 # 产物位于 emkit/build/outputs/aar/emkit-release.aar
 ```
@@ -431,10 +431,10 @@ adb reverse tcp:3000 tcp:3000
 
 ### 3. 编译并运行 Demo
 
-可使用 Android Studio 直接打开 `easemob-uikit-Android5.x/demo` 目录运行，或在命令行执行：
+可使用 Android Studio 直接打开 `easemob-kit-Android5.x/demo` 目录运行，或在命令行执行：
 
 ```bash
-cd easemob-uikit-Android5.x/demo
+cd easemob-kit-Android5.x/demo
 
 # 编译 Debug APK（产物位于 demo/app/build/outputs/apk/debug/app-debug.apk）
 ./gradlew assembleDebug
