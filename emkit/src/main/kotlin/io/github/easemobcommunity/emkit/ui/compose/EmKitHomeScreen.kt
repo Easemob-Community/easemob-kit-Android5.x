@@ -418,7 +418,7 @@ private fun DefaultProfileTabScreen() {
                     modifier = Modifier.padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EmAvatar(label = displayName, size = 60.dp)
+                    EmAvatar(label = displayName, size = 60.dp, avatarUrl = me?.avatarUrl)
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Text(

@@ -305,10 +305,15 @@ class BuiltinPinPlugin : EmKitPlugin {
             } ?: return@registerSlot
             val convType = (payload as? Pair<*, *>)?.second as? ConversationType ?: ConversationType.SINGLE
             val pinnedMap by DataLayer.pinnedMessages.collectAsState()
+            val users by DataLayer.users.collectAsState()
             val list = pinnedMap[convId].orEmpty()
             if (list.isEmpty()) return@registerSlot
             val latest = list.first()
             val latestMsg = DataLayer.findMessage(latest.messageId)
+            val senderPrefix = latestMsg?.from?.takeIf { it.isNotBlank() }?.let { uid ->
+                val nick = users[uid]?.nickname?.takeIf { it.isNotBlank() } ?: uid
+                "$nick: "
+            }.orEmpty()
 
             Column {
                 Row(
@@ -344,7 +349,7 @@ class BuiltinPinPlugin : EmKitPlugin {
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = latestMsg?.toPreviewSummary() ?: "已置顶消息",
+                            text = latestMsg?.let { "$senderPrefix${it.toPreviewSummary()}" } ?: "已置顶消息",
                             fontSize = 13.sp,
                             color = EmKitColors.Ink,
                             maxLines = 1,

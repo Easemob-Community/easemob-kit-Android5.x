@@ -345,7 +345,11 @@ fun CombineDetailScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                EmAvatar(label = senderName, size = 34.dp)
+                                EmAvatar(
+                                    label = senderName,
+                                    size = 34.dp,
+                                    avatarUrl = users[item.from]?.avatarUrl
+                                )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(

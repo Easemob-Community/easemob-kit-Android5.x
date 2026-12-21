@@ -72,6 +72,7 @@ import io.github.easemobcommunity.emkit.catalog.Ops
 import io.github.easemobcommunity.emkit.catalog.User
 import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
+import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import kotlinx.coroutines.launch
 
 /**
@@ -88,6 +89,7 @@ fun ContactListScreen(
     modifier: Modifier = Modifier
 ) {
     val contacts by DataLayer.contacts.collectAsState()
+    val users by DataLayer.users.collectAsState()
     val requests by DataLayer.contactRequests.collectAsState()
     val pendingCount = requests.count { it.status == ContactRequestStatus.PENDING }
 
@@ -106,11 +108,26 @@ fun ContactListScreen(
         }
     }
 
+    // 合并最新用户资料缓存，确保通讯录头像与昵称实时刷新
+    val enrichedContacts = remember(contacts, users) {
+        contacts.map { contact ->
+            val cached = users[contact.userId]
+            if (cached != null) {
+                contact.copy(
+                    nickname = cached.nickname?.takeIf { it.isNotBlank() } ?: contact.nickname,
+                    avatarUrl = cached.avatarUrl?.takeIf { it.isNotBlank() } ?: contact.avatarUrl
+                )
+            } else {
+                contact
+            }
+        }
+    }
+
     // 按关键词本地过滤联系人
-    val filteredContacts = remember(contacts, searchQuery) {
+    val filteredContacts = remember(enrichedContacts, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) contacts
-        else contacts.filter { u ->
+        if (q.isEmpty()) enrichedContacts
+        else enrichedContacts.filter { u ->
             u.userId.lowercase().contains(q) || (u.nickname?.lowercase()?.contains(q) == true)
         }
     }
@@ -312,7 +329,11 @@ fun ContactListScreen(
                                     .padding(start = 16.dp, end = 28.dp, top = 11.dp, bottom = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                EmAvatar(label = ContactIndexHelper.displayName(user), size = 40.dp)
+                                EmAvatar(
+                                    label = ContactIndexHelper.displayName(user),
+                                    size = 40.dp,
+                                    avatarUrl = user.avatarUrl
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -613,7 +634,11 @@ fun AddContactScreen(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                EmAvatar(label = user.nickname ?: user.userId, size = 42.dp)
+                                EmAvatar(
+                                    label = user.nickname ?: user.userId,
+                                    size = 42.dp,
+                                    avatarUrl = user.avatarUrl
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -719,6 +744,7 @@ fun ContactRequestListScreen(
     modifier: Modifier = Modifier
 ) {
     val requests by DataLayer.contactRequests.collectAsState()
+    val users by DataLayer.users.collectAsState()
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -775,11 +801,19 @@ fun ContactRequestListScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                EmAvatar(label = req.nickname ?: req.userId, size = 44.dp)
+                                val cachedUser = users[req.userId]
+                                val displayNick = cachedUser?.nickname?.takeIf { it.isNotBlank() }
+                                    ?: req.nickname?.takeIf { it.isNotBlank() }
+                                    ?: req.userId
+                                EmAvatar(
+                                    label = displayNick,
+                                    size = 44.dp,
+                                    avatarUrl = cachedUser?.avatarUrl
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = req.nickname ?: req.userId,
+                                        text = displayNick,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = EmKitColors.Ink
@@ -896,6 +930,11 @@ fun UserProfileScreen(
     val isContact = contacts.any { it.userId == userId }
     val scope = rememberCoroutineScope()
 
+    // 进入资料页时自动补齐缺失的头像与昵称
+    LaunchedEffect(userId) {
+        runCatching { EmKitSdk.fetchUsers(listOf(userId)) }
+    }
+
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddReasonDialog by remember { mutableStateOf(false) }
     var addReason by remember { mutableStateOf("你好，请求添加好友") }
@@ -944,7 +983,11 @@ fun UserProfileScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EmAvatar(label = user.nickname ?: user.userId, size = 64.dp)
+                    EmAvatar(
+                        label = user.nickname ?: user.userId,
+                        size = 64.dp,
+                        avatarUrl = user.avatarUrl
+                    )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(

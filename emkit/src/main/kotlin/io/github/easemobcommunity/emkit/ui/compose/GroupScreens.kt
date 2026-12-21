@@ -419,7 +419,11 @@ fun CreateGroupScreen(
                                 )
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            EmAvatar(label = user.nickname ?: user.userId, size = 40.dp)
+                            EmAvatar(
+                                label = user.nickname ?: user.userId,
+                                size = 40.dp,
+                                avatarUrl = user.avatarUrl
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -807,6 +811,8 @@ fun GroupMemberListScreen(
                 .padding(padding)
         ) {
             items(items = members, key = { it.userId }) { member ->
+                val memberUser = DataLayer.getUser(member.userId)
+                val memberName = memberUser?.nickname?.takeIf { it.isNotBlank() } ?: member.userId
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -815,10 +821,10 @@ fun GroupMemberListScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EmAvatar(label = member.userId, size = 40.dp)
+                    EmAvatar(label = memberName, size = 40.dp, avatarUrl = memberUser?.avatarUrl)
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = member.userId,
+                        text = memberName,
                         fontSize = 15.sp,
                         color = EmKitColors.Ink,
                         modifier = Modifier.weight(1f)

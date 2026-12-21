@@ -187,6 +187,7 @@ fun ChatScreen(
     val windows by DataLayer.messageWindows.collectAsState()
     val users by DataLayer.users.collectAsState()
     val contacts by DataLayer.contacts.collectAsState()
+    val theme = LocalEmKitTheme.current
     val key = DataLayer.conversationKey(conversationType, conversationId)
     val messages = windows[key].orEmpty()
     val scope = rememberCoroutineScope()
@@ -377,6 +378,23 @@ fun ChatScreen(
                     MessageLoadPinnedInput(conversationId, conversationType)
                 )
             }
+        }
+    }
+
+    // 进入聊天页及消息列表变化时，自动对缺失资料的 userId（含自己、单聊对端及全部消息发送者）批量拉取资料
+    LaunchedEffect(key, messages) {
+        val neededIds = buildList {
+            val selfId = EmKitSdk.currentUserId()
+            if (selfId.isNotBlank()) add(selfId)
+            if (conversationType == ConversationType.SINGLE && conversationId.isNotBlank()) {
+                add(conversationId)
+            }
+            messages.forEach { msg ->
+                if (msg.from.isNotBlank()) add(msg.from)
+            }
+        }.distinct()
+        if (neededIds.isNotEmpty()) {
+            runCatching { EmKitSdk.fetchUsers(neededIds) }
         }
     }
 
@@ -573,7 +591,7 @@ fun ChatScreen(
             .fillMaxSize()
             .imePadding()
             .navigationBarsPadding(),
-        containerColor = EmKitColors.Background,
+        containerColor = theme.background,
         topBar = {
             Column {
                 TopAppBar(
@@ -583,15 +601,17 @@ fun ChatScreen(
                                 text = if (isMultiSelect) {
                                     "已选择 ${selectedIds.size} 条"
                                 } else {
-                                    title ?: if (conversationType == ConversationType.GROUP) {
-                                        "群聊 $conversationId"
+                                    if (conversationType == ConversationType.GROUP) {
+                                        title ?: "群聊 $conversationId"
                                     } else {
-                                        users[conversationId]?.nickname ?: conversationId
+                                        users[conversationId]?.nickname?.takeIf { it.isNotBlank() }
+                                            ?: title
+                                            ?: conversationId
                                     }
                                 },
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = EmKitColors.Ink,
+                                color = theme.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -615,7 +635,7 @@ fun ChatScreen(
                     actions = {
                         if (isMultiSelect) {
                             TextButton(onClick = { DataLayer.exitMultiSelect(conversationId) }) {
-                                Text("取消", color = EmKitColors.Brand, fontWeight = FontWeight.Medium)
+                                Text("取消", color = theme.brand, fontWeight = FontWeight.Medium)
                             }
                         } else {
                             IconButton(onClick = {
@@ -674,7 +694,9 @@ fun ChatScreen(
                     // 相邻消息间隔超过 5 分钟（300 秒）或首条消息时，显示一条居中时间分组条
                     val showTimeDivider = index == 0 ||
                         abs(msg.timestamp - messages[index - 1].timestamp) > 300
-                    val senderName = users[msg.from]?.nickname ?: msg.from
+                    val senderUser = users[msg.from]
+                    val senderName = senderUser?.nickname?.takeIf { it.isNotBlank() } ?: msg.from
+                    val senderAvatarUrl = senderUser?.avatarUrl
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (showTimeDivider) {
                             ChatTimeDivider(timestampSec = msg.timestamp)
@@ -689,7 +711,7 @@ fun ChatScreen(
                                     if (isHighlighted) {
                                         Modifier
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(EmKitColors.BrandAccentSoft.copy(alpha = 0.7f))
+                                            .background(theme.brandAccentSoft.copy(alpha = 0.7f))
                                             .padding(vertical = 4.dp)
                                     } else {
                                         Modifier
@@ -712,7 +734,7 @@ fun ChatScreen(
                                     onCheckedChange = {
                                         DataLayer.toggleSelectMessage(conversationId, msg.messageId)
                                     },
-                                    colors = CheckboxDefaults.colors(checkedColor = EmKitColors.Brand),
+                                    colors = CheckboxDefaults.colors(checkedColor = theme.brand),
                                     modifier = Modifier.padding(end = 4.dp)
                                 )
                             }
@@ -720,6 +742,7 @@ fun ChatScreen(
                                 MessageRow(
                                     message = msg,
                                     senderName = senderName,
+                                    senderAvatarUrl = senderAvatarUrl,
                                     showSenderName = conversationType == ConversationType.GROUP && msg.direction == MessageDirection.RECEIVE,
                                     uploadProgress = uploadProgress,
                                     downloadProgress = downloadProgressMap[msg.messageId],
@@ -952,8 +975,8 @@ fun ChatScreen(
                             value = inputText,
                             onValueChange = { inputText = it },
                             maxLines = 4,
-                            textStyle = TextStyle(color = EmKitColors.Ink, fontSize = 14.sp, lineHeight = 20.sp),
-                            cursorBrush = SolidColor(EmKitColors.Brand),
+                            textStyle = TextStyle(color = theme.ink, fontSize = 14.sp, lineHeight = 20.sp),
+                            cursorBrush = SolidColor(theme.brand),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -977,19 +1000,19 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Default.Face,
                         contentDescription = "表情",
-                        tint = if (activePanel == ComposerPanel.EMOJI) EmKitColors.Brand else EmKitColors.Ink,
+                        tint = if (activePanel == ComposerPanel.EMOJI) theme.brand else theme.ink,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                // 动态右侧按钮：有文字显示翡翠绿「发送」，无文字显示「+」（统一 36dp 高度 + 24dp 图标）
+                // 动态右侧按钮：有文字显示主题色「发送」，无文字显示「+」（统一 36dp 高度 + 24dp 图标）
                 if (inputText.isNotBlank() && !voiceMode) {
                     Button(
                         onClick = { sendTextMessage() },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = EmKitColors.Brand,
+                            containerColor = theme.brand,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -1004,11 +1027,11 @@ fun ChatScreen(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(
-                                if (activePanel == ComposerPanel.PLUS) EmKitColors.Brand else EmKitColors.Background
+                                if (activePanel == ComposerPanel.PLUS) theme.brand else theme.background
                             )
                             .border(
                                 1.dp,
-                                if (activePanel == ComposerPanel.PLUS) EmKitColors.Brand else EmKitColors.Line,
+                                if (activePanel == ComposerPanel.PLUS) theme.brand else theme.line,
                                 CircleShape
                             )
                             .clickable {
@@ -1484,6 +1507,7 @@ private fun ChatTimeDivider(timestampSec: Int) {
 private fun MessageRow(
     message: Message,
     senderName: String,
+    senderAvatarUrl: String?,
     showSenderName: Boolean,
     uploadProgress: Int?,
     downloadProgress: Int?,
@@ -1497,17 +1521,19 @@ private fun MessageRow(
     onImageClick: () -> Unit,
     onVoiceClick: () -> Unit
 ) {
+    val theme = LocalEmKitTheme.current
     val isSelf = message.direction == MessageDirection.SEND
-    val bubbleColor = if (isSelf) EmKitColors.Brand else EmKitColors.Surface
-    val textColor = if (isSelf) Color.White else EmKitColors.Ink
+    val bubbleColor = if (isSelf) theme.brand else theme.surface
+    val textColor = if (isSelf) Color.White else theme.ink
+    val cornerRadius = theme.bubbleCornerRadius
     val bubbleShape = if (isSelf) {
         // 己方右上微直角气泡
-        RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+        RoundedCornerShape(topStart = cornerRadius, topEnd = 4.dp, bottomStart = cornerRadius, bottomEnd = cornerRadius)
     } else {
         // 对方左上微直角气泡
-        RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+        RoundedCornerShape(topStart = 4.dp, topEnd = cornerRadius, bottomStart = cornerRadius, bottomEnd = cornerRadius)
     }
-    val bubbleBorder = if (isSelf) null else BorderStroke(0.5.dp, EmKitColors.Line)
+    val bubbleBorder = if (isSelf) null else BorderStroke(0.5.dp, theme.line)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1518,6 +1544,7 @@ private fun MessageRow(
             EmAvatar(
                 label = senderName,
                 size = 36.dp,
+                avatarUrl = senderAvatarUrl,
                 modifier = Modifier.clickable(onClick = onAvatarClick)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -1725,7 +1752,11 @@ private fun MessageRow(
 
         if (isSelf) {
             Spacer(modifier = Modifier.width(8.dp))
-            EmAvatar(label = senderName.ifEmpty { "我" }, size = 36.dp)
+            EmAvatar(
+                label = senderName.ifEmpty { "我" },
+                size = 36.dp,
+                avatarUrl = senderAvatarUrl
+            )
         }
     }
 }

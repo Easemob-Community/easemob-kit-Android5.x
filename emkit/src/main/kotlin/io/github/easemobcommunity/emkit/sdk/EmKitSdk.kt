@@ -181,6 +181,9 @@ object EmKitSdk {
     // 宿主订阅的连接状态监听（登出时不清空）
     private val connectionListeners = mutableListOf<(ConnectionState) -> Unit>()
 
+    // 记录本次会话已尝试拉取过资料的 userId，避免对无资料账号重复发起网络请求
+    private val attemptedUserFetches = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     private var sdkConnectionListener: EMConnectionListener? = null
     private var sdkMessageListener: EMMessageListener? = null
     private var sdkConversationListener: EMConversationListener? = null
@@ -238,13 +241,68 @@ object EmKitSdk {
         EmKit.run(Ops.authLogout, Unit)
     }
 
-    /** 异步向宿主拉取并缓存一批用户资料 */
+    /**
+     * 异步批量拉取缺失的用户资料并写入数据层：
+     * 1. 优先通过宿主配置的 `KitConfig.userProvider` 拉取；
+     * 2. 未提供 `userProvider` 或未返回的用户，自动回退调用环信 SDK `userInfoManager().fetchUserInfoByUserId` 分批补齐。
+     */
     suspend fun fetchUsers(userIds: List<String>) {
-        val provider = config?.userProvider ?: return
-        val missing = userIds.distinct().filter { it.isNotEmpty() && DataLayer.getUser(it) == null }
+        // 过滤空 ID、已有完整资料或本轮已尝试拉取的用户
+        val missing = userIds.map { it.trim() }
+            .filter { uid ->
+                uid.isNotEmpty() &&
+                    DataLayer.getUser(uid) == null &&
+                    !attemptedUserFetches.contains(uid)
+            }
+            .distinct()
         if (missing.isEmpty()) return
-        val users = provider(missing)
-        DataLayer.upsertUsers(users)
+
+        // 先登记已尝试拉取，避免列表高频重组触发并发重复请求
+        attemptedUserFetches.addAll(missing)
+
+        val resolvedIds = mutableSetOf<String>()
+
+        // 1. 优先向宿主 userProvider 批量索取资料
+        val provider = config?.userProvider
+        if (provider != null) {
+            val fromHost = runCatching { provider(missing) }.getOrDefault(emptyList())
+            if (fromHost.isNotEmpty()) {
+                DataLayer.upsertUsers(fromHost)
+                resolvedIds.addAll(fromHost.map { it.userId })
+            }
+        }
+
+        // 2. 宿主未提供或未命中的用户，回退从环信 SDK 服务端批量拉取用户属性
+        val remaining = missing.filterNot { it in resolvedIds }
+        val emClient = client
+        if (remaining.isNotEmpty() && emClient != null && emClient.isLoggedIn) {
+            val fetched = mutableListOf<User>()
+            // 环信 fetchUserInfoByUserId 单次上限 100 个用户，按块分批拉取
+            for (chunk in remaining.chunked(100)) {
+                val infoMap = runCatching {
+                    awaitValueCallback<Map<String, EMUserInfo>> { cb ->
+                        emClient.userInfoManager().fetchUserInfoByUserId(chunk.toTypedArray(), cb)
+                    }
+                }.getOrNull() ?: continue
+                infoMap.forEach { (uid, info) ->
+                    val existing = DataLayer.getUser(uid)
+                    val serverNick = info.nickname?.takeIf { it.isNotBlank() }
+                    val serverAvatar = info.avatarUrl?.takeIf { it.isNotBlank() }
+                    if (serverNick != null || serverAvatar != null) {
+                        fetched.add(
+                            User(
+                                userId = uid,
+                                nickname = serverNick ?: existing?.nickname,
+                                avatarUrl = serverAvatar ?: existing?.avatarUrl
+                            )
+                        )
+                    }
+                }
+            }
+            if (fetched.isNotEmpty()) {
+                DataLayer.upsertUsers(fetched)
+            }
+        }
     }
 
     /**
@@ -297,6 +355,7 @@ object EmKitSdk {
         }
         client = null
         config = null
+        attemptedUserFetches.clear()
         DataLayer.reset()
         EmKit.reset()
         connectionListeners.clear()
@@ -309,6 +368,7 @@ object EmKitSdk {
             // 切换用户时先清空上一个用户的内存数据
             val prevUser = emClient.currentUser
             if (prevUser != null && prevUser.isNotEmpty() && prevUser != input.userId) {
+                attemptedUserFetches.clear()
                 DataLayer.reset()
             }
             val token = cfg.tokenProvider(input.userId)
@@ -318,6 +378,7 @@ object EmKitSdk {
 
         EmKit.register(Ops.authLogout) { _: Unit, _: OpContext ->
             awaitCallback { cb -> emClient.logout(false, cb) }
+            attemptedUserFetches.clear()
             DataLayer.reset()
             EmKit.notifyPluginLogout()
         }

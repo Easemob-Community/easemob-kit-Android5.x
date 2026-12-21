@@ -1,6 +1,6 @@
 # 环信 UIKit 5.x for Android 自定义与扩展指南
 
-本文档面向需要深度定制视觉样式、交互菜单、局部 UI、业务流程或开发独立插件的 Android 开发者。所有示例代码均基于 `io.github.easemobcommunity:emkit:0.3.0` 真实公开 API 编写。
+本文档面向需要深度定制视觉样式、交互菜单、局部 UI、业务流程或开发独立插件的 Android 开发者。所有示例代码均基于 `io.github.easemobcommunity:emkit:0.3.3` 真实公开 API 编写。
 
 ---
 
@@ -46,7 +46,33 @@
 | `EmKitColors.Badge` | `#E5484D` | 未读红点与危险操作警示色 |
 | `EmKitColors.Amber` / `Indigo` / `Rose` / `Teal` / `Olive` | 辅助功能色 | 彩色首字母头像与入口图标底色 |
 
-`EmKitTheme` 基于 Material 3 `lightColorScheme` 构建；在宿主自定义组件中可直接复用 `EmKitColors`、`EmAvatar`、`EmSearchBar`、`EmUnreadBadge` 保持视觉一致，也可在外层包裹自定义的 `MaterialTheme` 覆盖配色方案。
+`EmKitTheme` 基于 Material 3 `lightColorScheme` 构建，并通过 `LocalEmKitTheme` 向下传递 `EmKitThemeTokens`；宿主可传入自定义 `EmKitThemeTokens` 一键覆写品牌主色与气泡圆角：
+
+```kotlin
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.github.easemobcommunity.emkit.ui.compose.EmKitHomeScreen
+import io.github.easemobcommunity.emkit.ui.compose.EmKitTheme
+import io.github.easemobcommunity.emkit.ui.compose.EmKitThemeTokens
+
+// 第 1 档：覆写品牌主色为深海蓝 #2563EB，气泡圆角 14dp
+val brandTokens = EmKitThemeTokens(
+    brand = Color(0xFF2563EB),
+    brandSoft = Color(0xFFEFF6FF),
+    brandAccentSoft = Color(0xFFDBEAFE),
+    bubbleCornerRadius = 14.dp
+)
+
+EmKitTheme(tokens = brandTokens) {
+    EmKitHomeScreen()
+}
+```
+
+**默认翡翠绿 vs 品牌深海蓝主题覆写效果对比：**
+
+| 默认主题（翡翠绿 `#0E8A78`） | 品牌覆写主题（深海蓝 `#2563EB` + 14dp 圆角） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" /> | <img src="images/custom/custom_01_theme_brand.png" width="260" /> |
 
 ### 1.2 集中配置与「我的」Tab 注入
 
@@ -113,18 +139,36 @@ import io.github.easemobcommunity.emkit.core.EmKit
 
 // 在 EmKitSdk.setup(...) 之后注册（宿主配置优先级最高）
 EmKit.customizeActions(ActionListIds.COMPOSER_PLUS) { defaults ->
-    val filtered = defaults.filterNot { it.id == "call.video" }
-    filtered + EmAction(
-        id = "host.redPacket",
-        label = "红包",
-        icon = "red_packet",
-        style = EmActionStyle.PRIMARY,
-        perform = {
-            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "打开业务红包页"))
-        }
+    val filtered = defaults.filterNot {
+        it.id == ComposerPlusActions.CALL_AUDIO || it.id == ComposerPlusActions.CALL_VIDEO
+    }
+    filtered + listOf(
+        EmAction(
+            id = "host.redPacket",
+            label = "红包",
+            icon = "red_packet",
+            style = EmActionStyle.PRIMARY,
+            perform = {
+                EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "打开业务红包页"))
+            }
+        ),
+        EmAction(
+            id = "host.orderCard",
+            label = "订单卡片",
+            style = EmActionStyle.DEFAULT,
+            perform = {
+                EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "选择订单发送"))
+            }
+        )
     )
 }
 ```
+
+**默认加号面板 vs 定制加号面板效果对比：**
+
+| 默认加号面板 | 隐藏音视频 + 追加自定义业务按钮 |
+| :---: | :---: |
+| <img src="images/08_chat_plus.png" width="260" /> | <img src="images/custom/custom_02_plus_actions.png" width="260" /> |
 
 ### 3.3 自定义动作呈现器（`EmKit.resolveActions`）
 
@@ -238,6 +282,12 @@ EmKit.registerSlot(SlotIds.MESSAGE_BUBBLE_BOTTOM) { payload ->
     )
 }
 ```
+
+**默认聊天页 vs 注入顶部业务横幅与气泡底部业务标签插槽效果对比：**
+
+| 默认聊天页 | 注入 `CHAT_BANNER` + `MESSAGE_BUBBLE_BOTTOM` 插槽 |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" /> | <img src="images/custom/custom_03_slots.png" width="260" /> |
 
 ### 5.2 整页替换
 
@@ -441,6 +491,12 @@ private fun LocationStaticMapCard(
     }
 }
 ```
+
+**默认聊天页 vs 全局自定义位置静态地图卡片（收发双方向渲染）效果对比：**
+
+| 默认聊天页 | 消息管道 + 全局位置静态地图卡片渲染器 |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" /> | <img src="images/custom/custom_04_custom_renderer.png" width="260" /> |
 
 ---
 

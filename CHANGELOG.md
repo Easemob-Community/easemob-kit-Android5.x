@@ -2,6 +2,22 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.3.3] - 2026-12-21
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.3`（真实头像与昵称实时渲染、可覆写主题 Token 及定制化文档实拍配图）
+- **修改内容**：
+  1. **通用头像组件支持真实图片异步加载与内存缓存（`EmKitTheme.kt`）**：
+     - 为 `EmAvatar` 增加可选参数 `avatarUrl: String? = null`，内置轻量异步加载（标准 `URL`/`HttpURLConnection` + `BitmapFactory` 降采样 + `Dispatchers.IO` 协程 + `LruCache` 内存缓存，不引入第三方重依赖），有图时圆角裁剪展示真实头像，为空或加载失败时优雅回退至彩色首字占位；
+     - 新增 `EmKitThemeTokens` 与 `LocalEmKitTheme`，升级 `EmKitTheme(tokens = ...)` 支持第 1 档主题 Token 覆写（品牌主色、气泡圆角等）。
+  2. **全链路补齐头像与昵称实时渲染及缺失资料自动拉取（`EmKitSdk.kt`、`ChatScreen.kt`、`ConversationListScreen.kt`、`ContactScreens.kt`、`GroupScreens.kt`、`Phase2Screens.kt`、`EmKitHomeScreen.kt`、`Phase2BuiltinPlugins.kt`、`ThreadScreens.kt`）**：
+     - 增强 `EmKitSdk.fetchUsers`：优先调用宿主 `userProvider`，未提供或未命中时自动回退环信 SDK `userInfoManager().fetchUserInfoByUserId` 分批拉取并幂等写回 `DataLayer`；
+     - `ChatScreen` 己方与对方气泡 `EmAvatar` 均传入 `users[msg.from]?.avatarUrl`，标题栏/发送者名称/置顶横幅优先展示 `users[uid]?.nickname`，进入聊天页及消息列表变化时自动批量补齐缺失资料并实时响应 `users` StateFlow 更新；
+     - `ConversationListScreen`、`ContactListScreen`、`AddContactScreen`、`ContactRequestListScreen`、`UserProfileScreen`、`GroupScreens`、`Phase2Screens` 与 `DemoProfileScreen` 同步传入 `avatarUrl` 与实时 `nickname`。
+  3. **补充 4 张模拟器实拍定制化对比图并更新 `docs/customization.md`**：
+     - 在 `emulator-5556` 通过 `emkit` 公开定制 API 采集 4 张实拍截图至 `docs/images/custom/`（`custom_01_theme_brand.png`、`custom_02_plus_actions.png`、`custom_03_slots.png`、`custom_04_custom_renderer.png`），并在 `docs/customization.md` 对应章节插入并排对比表格。
+
 ## [0.3.2] - 2026-12-21
 
 - **修改人**：dujiepeng

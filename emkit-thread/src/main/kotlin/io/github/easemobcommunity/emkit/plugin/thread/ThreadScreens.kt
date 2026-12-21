@@ -376,14 +376,16 @@ fun ThreadChatScreen(
             ) {
                 items(items = messages, key = { it.messageId }) { msg ->
                     val isSelf = msg.direction == MessageDirection.SEND
-                    val senderName = users[msg.from]?.nickname ?: msg.from
+                    val senderUser = users[msg.from]
+                    val senderName = senderUser?.nickname?.takeIf { it.isNotBlank() } ?: msg.from
+                    val senderAvatarUrl = senderUser?.avatarUrl
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start,
                         verticalAlignment = Alignment.Top
                     ) {
                         if (!isSelf) {
-                            EmAvatar(label = senderName, size = 34.dp)
+                            EmAvatar(label = senderName, size = 34.dp, avatarUrl = senderAvatarUrl)
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Column(horizontalAlignment = if (isSelf) Alignment.End else Alignment.Start) {
@@ -406,7 +408,7 @@ fun ThreadChatScreen(
                         }
                         if (isSelf) {
                             Spacer(modifier = Modifier.width(8.dp))
-                            EmAvatar(label = senderName.ifEmpty { "我" }, size = 34.dp)
+                            EmAvatar(label = senderName.ifEmpty { "我" }, size = 34.dp, avatarUrl = senderAvatarUrl)
                         }
                     }
                 }

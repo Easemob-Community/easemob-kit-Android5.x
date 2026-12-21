@@ -62,6 +62,7 @@ fun DemoProfileScreen(
     val userId = EmKitSdk.currentUserId().ifBlank { DemoSessionStore.activeUsername }
 
     var nickname by remember { mutableStateOf(DemoSessionStore.activeNickname.ifBlank { userId }) }
+    var avatarUrl by remember { mutableStateOf(DemoSessionStore.activeAvatarUrl) }
     var signature by remember { mutableStateOf(DemoSessionStore.activeSignature) }
 
     var showEditDialog by remember { mutableStateOf(false) }
@@ -78,6 +79,7 @@ fun DemoProfileScreen(
             runCatching { DemoApiClient.getMe(token) }
                 .onSuccess { profile ->
                     nickname = profile.nickname
+                    avatarUrl = profile.avatarUrl
                     signature = profile.signature
                     DemoSessionStore.updateProfile(profile)
                     DataLayer.upsertUsers(
@@ -131,7 +133,11 @@ fun DemoProfileScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EmAvatar(label = nickname.ifBlank { userId }, size = 64.dp)
+                    EmAvatar(
+                        label = nickname.ifBlank { userId },
+                        size = 64.dp,
+                        avatarUrl = avatarUrl.ifBlank { null }
+                    )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -234,6 +240,7 @@ fun DemoProfileScreen(
                                 saving = false
                                 showEditDialog = false
                                 nickname = updated.nickname
+                                avatarUrl = updated.avatarUrl
                                 signature = updated.signature
                                 DemoSessionStore.updateProfile(updated)
                                 DataLayer.upsertUsers(

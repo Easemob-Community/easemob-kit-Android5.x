@@ -1,5 +1,9 @@
 package io.github.easemobcommunity.emkit.ui.compose
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,11 +28,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -35,6 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.easemobcommunity.emkit.catalog.Message
 import io.github.easemobcommunity.emkit.catalog.MessageType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -76,28 +95,34 @@ object EmKitColors {
 }
 
 /**
- * 环信 UIKit 默认 Material3 配色方案（宿主可通过外部 MaterialTheme 覆盖）。
+ * 环信 UIKit 5.x 可覆写主题 Token（第 1 档主题定制入口）。
+ * 宿主可通过 `EmKitTheme(tokens = EmKitThemeTokens(...))` 局部或全局替换品牌主色、背景色与气泡圆角。
  */
-private val EmKitLightColors = lightColorScheme(
-    primary = EmKitColors.Brand,
-    onPrimary = Color.White,
-    primaryContainer = EmKitColors.BrandAccentSoft,
-    onPrimaryContainer = EmKitColors.Ink,
-    secondary = EmKitColors.Muted,
-    onSecondary = Color.White,
-    secondaryContainer = EmKitColors.BrandSoft,
-    onSecondaryContainer = EmKitColors.Ink,
-    surface = EmKitColors.Surface,
-    onSurface = EmKitColors.Ink,
-    background = EmKitColors.Background,
-    onBackground = EmKitColors.Ink,
-    surfaceVariant = EmKitColors.BrandSoft,
-    onSurfaceVariant = EmKitColors.Muted,
-    outline = EmKitColors.Line,
-    outlineVariant = EmKitColors.Line,
-    error = EmKitColors.Badge,
-    onError = Color.White
+data class EmKitThemeTokens(
+    /** 主品牌色（己方气泡、选中 Tab、发送按钮、高亮元素） */
+    val brand: Color = EmKitColors.Brand,
+    /** 品牌柔底色（置顶底色、引用预览条、选中胶囊背景） */
+    val brandSoft: Color = EmKitColors.BrandSoft,
+    /** 品牌浅强调底色 */
+    val brandAccentSoft: Color = EmKitColors.BrandAccentSoft,
+    /** 页面背景色 */
+    val background: Color = EmKitColors.Background,
+    /** 卡片与顶底栏表面色 */
+    val surface: Color = EmKitColors.Surface,
+    /** 主正文色 */
+    val ink: Color = EmKitColors.Ink,
+    /** 辅助次级文字色 */
+    val muted: Color = EmKitColors.Muted,
+    /** 分割线与描边色 */
+    val line: Color = EmKitColors.Line,
+    /** 未读角标与危险操作红 */
+    val badge: Color = EmKitColors.Badge,
+    /** 消息气泡主圆角半径（默认 14.dp） */
+    val bubbleCornerRadius: Dp = 14.dp
 )
+
+/** 当前 Compose 树生效的 UIKit 主题 Token，默认翡翠绿体系 */
+val LocalEmKitTheme = compositionLocalOf { EmKitThemeTokens() }
 
 /** 头像稳定哈希配色表 */
 private val AvatarPalette = listOf(
@@ -109,23 +134,98 @@ private val AvatarPalette = listOf(
     EmKitColors.Olive
 )
 
+/** 头像位图内存缓存（最多缓存 64 张头像，避免列表滚动重复网络请求） */
+private val AvatarBitmapCache = LruCache<String, Bitmap>(64)
+
+/** 清空头像内存缓存（主要用于单测或切换账号清理） */
+internal fun clearAvatarBitmapCache() {
+    AvatarBitmapCache.evictAll()
+}
+
 /** 根据名称或 ID 计算稳定的彩色头像底色 */
 fun stableAvatarColor(seed: String): Color {
     if (seed.isEmpty()) return EmKitColors.Brand
     return AvatarPalette[abs(seed.hashCode()) % AvatarPalette.size]
 }
 
-/** 环信 UIKit 主题容器 */
+/**
+ * 环信 UIKit 主题容器。
+ * 默认继承外层 [LocalEmKitTheme]；传入自定义 [tokens] 可在任意子树覆写品牌色与气泡圆角。
+ */
 @Composable
-fun EmKitTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = EmKitLightColors,
-        content = content
+fun EmKitTheme(
+    tokens: EmKitThemeTokens = LocalEmKitTheme.current,
+    content: @Composable () -> Unit
+) {
+    val colorScheme = lightColorScheme(
+        primary = tokens.brand,
+        onPrimary = Color.White,
+        primaryContainer = tokens.brandAccentSoft,
+        onPrimaryContainer = tokens.ink,
+        secondary = tokens.muted,
+        onSecondary = Color.White,
+        secondaryContainer = tokens.brandSoft,
+        onSecondaryContainer = tokens.ink,
+        surface = tokens.surface,
+        onSurface = tokens.ink,
+        background = tokens.background,
+        onBackground = tokens.ink,
+        surfaceVariant = tokens.brandSoft,
+        onSurfaceVariant = tokens.muted,
+        outline = tokens.line,
+        outlineVariant = tokens.line,
+        error = tokens.badge,
+        onError = Color.White
     )
+    CompositionLocalProvider(LocalEmKitTheme provides tokens) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            content = content
+        )
+    }
 }
 
 /**
- * 通用圆角彩色首字母头像组件（对齐设计稿圆角矩形彩色头像风格）。
+ * 从网络 URL 或本地路径安全解码头像位图，自动对超大图片执行 2 的幂降采样以防 OOM。
+ */
+internal fun decodeAvatarBitmap(urlOrPath: String, maxEdgePx: Int = 256): Bitmap? {
+    val trimmed = urlOrPath.trim()
+    if (trimmed.isEmpty()) return null
+    val bytes: ByteArray = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            instanceFollowRedirects = true
+        }
+        try {
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
+    } else {
+        val file = File(trimmed)
+        if (!file.exists() || !file.isFile) return null
+        file.readBytes()
+    }
+    if (bytes.isEmpty()) return null
+
+    // 先仅解码尺寸，按需计算采样率
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sampleSize = 1
+    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+    while (maxDim > 0 && maxDim / sampleSize > maxEdgePx) {
+        sampleSize *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+}
+
+/**
+ * 通用圆角头像组件（对齐设计稿圆角矩形风格）：
+ * - 当 [avatarUrl] 非空时，内置轻量异步加载（`URL`/`BitmapFactory` + `Dispatchers.IO` + `LruCache` 内存缓存）并圆角裁剪展示真实图片；
+ * - 当 [avatarUrl] 为空或加载失败时，优雅回退至稳定的彩色首字占位。
  */
 @Composable
 fun EmAvatar(
@@ -134,9 +234,35 @@ fun EmAvatar(
     size: Dp = 44.dp,
     cornerRadius: Dp = (size.value * 0.27f).dp,
     containerColor: Color = stableAvatarColor(label),
-    contentColor: Color = Color.White
+    contentColor: Color = Color.White,
+    avatarUrl: String? = null
 ) {
     val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val normalizedUrl = avatarUrl?.trim()?.takeIf { it.isNotEmpty() }
+    var loadedBitmap by remember(normalizedUrl) {
+        mutableStateOf(normalizedUrl?.let { AvatarBitmapCache.get(it) })
+    }
+
+    // 异步拉取并缓存头像图片，失败时保持 null 回退首字占位
+    LaunchedEffect(normalizedUrl) {
+        if (normalizedUrl == null) {
+            loadedBitmap = null
+            return@LaunchedEffect
+        }
+        val cached = AvatarBitmapCache.get(normalizedUrl)
+        if (cached != null) {
+            loadedBitmap = cached
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching { decodeAvatarBitmap(normalizedUrl) }.getOrNull()
+        }
+        if (decoded != null) {
+            AvatarBitmapCache.put(normalizedUrl, decoded)
+            loadedBitmap = decoded
+        }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -144,12 +270,22 @@ fun EmAvatar(
             .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initial,
-            color = contentColor,
-            fontSize = (size.value * 0.42f).sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        val bitmap = loadedBitmap
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = initial,
+                color = contentColor,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 

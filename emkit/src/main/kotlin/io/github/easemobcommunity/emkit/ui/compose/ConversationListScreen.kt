@@ -64,6 +64,7 @@ import io.github.easemobcommunity.emkit.core.EmAction
 import io.github.easemobcommunity.emkit.core.EmActionStyle
 import io.github.easemobcommunity.emkit.core.EmKit
 import io.github.easemobcommunity.emkit.sdk.DataLayer
+import io.github.easemobcommunity.emkit.sdk.EmKitSdk
 import kotlinx.coroutines.launch
 
 /**
@@ -103,6 +104,16 @@ fun ConversationListScreen(
         }
     }
 
+    // 会话列表变化时，批量补齐缺失的单聊对端用户资料（昵称与真实头像）
+    LaunchedEffect(conversations) {
+        val singleUserIds = conversations
+            .filter { it.type == ConversationType.SINGLE }
+            .map { it.conversationId }
+        if (singleUserIds.isNotEmpty()) {
+            runCatching { EmKitSdk.fetchUsers(singleUserIds) }
+        }
+    }
+
     // 按关键词过滤会话列表
     val filteredConversations = remember(conversations, users, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -110,7 +121,12 @@ fun ConversationListScreen(
             conversations
         } else {
             conversations.filter { conv ->
-                val displayName = (conv.name ?: users[conv.conversationId]?.nickname ?: conv.conversationId).lowercase()
+                val userNick = if (conv.type == ConversationType.SINGLE) {
+                    users[conv.conversationId]?.nickname?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val displayName = (userNick ?: conv.name ?: conv.conversationId).lowercase()
                 val preview = conv.lastMessage?.toPreviewSummary().orEmpty().lowercase()
                 displayName.contains(q) || conv.conversationId.lowercase().contains(q) || preview.contains(q)
             }
@@ -214,9 +230,11 @@ fun ConversationListScreen(
                     items = filteredConversations,
                     key = { "${it.type.value}:${it.conversationId}" }
                 ) { conv ->
-                    val displayName = conv.name
-                        ?: users[conv.conversationId]?.nickname
+                    val peerUser = if (conv.type == ConversationType.SINGLE) users[conv.conversationId] else null
+                    val displayName = peerUser?.nickname?.takeIf { it.isNotBlank() }
+                        ?: conv.name
                         ?: conv.conversationId
+                    val avatarUrl = peerUser?.avatarUrl ?: conv.avatarUrl
 
                     // 置顶会话使用浅灰绿底色，普通会话使用纯白底色
                     val rowBg = if (conv.isPinned) EmKitColors.BrandSoft else EmKitColors.Surface
@@ -234,7 +252,7 @@ fun ConversationListScreen(
                     ) {
                         // 头像 + 右上角未读红点
                         Box {
-                            EmAvatar(label = displayName, size = 46.dp)
+                            EmAvatar(label = displayName, size = 46.dp, avatarUrl = avatarUrl)
                             if (conv.unreadCount > 0) {
                                 EmUnreadBadge(
                                     count = conv.unreadCount,
