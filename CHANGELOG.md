@@ -2,6 +2,19 @@
 
 本文件记录环信 UIKit 5.x Android 端（`io.github.easemobcommunity:emkit`）的版本迭代历史，遵循语义化版本（SemVer）规范。
 
+## [0.3.2] - 2026-12-21
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.2`（消息举报分层边界调整）
+- **修改内容**：
+  1. **Kit 层移除 SDK 残留反射举报逻辑（`EmKitSdk.kt`）**：
+     - 环信 5.x 客户端 SDK 已明确不再支持消息举报（Android 底层 `EMAChatManager` 为未清理残留），彻底移除 `Ops.messageReport` 中反射调用 `asyncReportMessage` 的实现；
+     - `Ops.messageReport` 默认实现改为仅派发清晰的 `EventNames.FEEDBACK` 提示事件，明确引导宿主通过 `EmKit.override(Ops.messageReport)` 对接自身业务 AppServer。
+  2. **Demo 层接管消息举报对接 `server-demo`（`DemoApiClient.kt`、`DemoApplication.kt`）**：
+     - 在 `DemoApiClient` 新增 `reportMessage(...)`，携带 `Bearer <sessionToken>` 真实调用 `POST /api/messages/report` 持久化举报记录；
+     - 在 `DemoApplication` 中通过 `EmKit.override(Ops.messageReport)` 接管举报操作，自动从 `DataLayer` 补全会话 ID 与会话类型并提交至 `server-demo`，完成后派发标准反馈事件。
+
 ## [0.3.1] - 2026-12-20
 
 - **修改人**：dujiepeng

@@ -101,6 +101,33 @@ object DemoApiClient {
             }
         }
 
+    /** 提交消息举报到业务服务端（POST /api/messages/report） */
+    suspend fun reportMessage(
+        sessionToken: String,
+        messageId: String,
+        tag: String,
+        reason: String = "",
+        conversationId: String = "",
+        conversationType: String = "single"
+    ): String = withContext(Dispatchers.IO) {
+        // 组装与 server-demo /api/messages/report 校验规则一致的 JSON 请求体
+        val body = JSONObject().apply {
+            put("messageId", messageId)
+            put("conversationId", conversationId)
+            put("conversationType", conversationType)
+            put("tag", tag)
+            put("reason", reason)
+        }
+        // 携带 Bearer sessionToken 发起 POST 请求并返回服务端生成的 reportId
+        val json = requestJson(
+            method = "POST",
+            path = "/api/messages/report",
+            sessionToken = sessionToken,
+            body = body
+        )
+        json.optString("reportId", "")
+    }
+
     private fun parseUserProfile(json: JSONObject): DemoUserProfile {
         val uid = json.optString("easemobUserId", json.optString("userId", json.optString("username", "")))
         return DemoUserProfile(

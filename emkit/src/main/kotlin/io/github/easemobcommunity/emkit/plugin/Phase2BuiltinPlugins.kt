@@ -83,7 +83,7 @@ internal fun replaceOrAppendAction(list: List<EmAction>, action: EmAction): List
  */
 class BuiltinQuotePlugin : EmKitPlugin {
     override val id: String = BuiltinPluginIds.QUOTE
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     override fun install(api: EmPluginApi) {
         // 1. 消息长按菜单注入「引用」动作
@@ -227,7 +227,7 @@ class BuiltinQuotePlugin : EmKitPlugin {
  */
 class BuiltinEditPlugin : EmKitPlugin {
     override val id: String = BuiltinPluginIds.EDIT
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     override fun install(api: EmPluginApi) {
         api.customizeMessageActions { msg, defaults ->
@@ -268,7 +268,7 @@ class BuiltinEditPlugin : EmKitPlugin {
  */
 class BuiltinPinPlugin : EmKitPlugin {
     override val id: String = BuiltinPluginIds.PIN
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     override fun install(api: EmPluginApi) {
         api.customizeMessageActions { msg, defaults ->
@@ -372,7 +372,7 @@ class BuiltinPinPlugin : EmKitPlugin {
  */
 class BuiltinForwardPlugin : EmKitPlugin {
     override val id: String = BuiltinPluginIds.FORWARD
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     override fun install(api: EmPluginApi) {
         // 1. 消息长按菜单注入「转发」与「多选」
@@ -481,7 +481,7 @@ class BuiltinForwardPlugin : EmKitPlugin {
  */
 class BuiltinReportPlugin : EmKitPlugin {
     override val id: String = BuiltinPluginIds.REPORT
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     override fun install(api: EmPluginApi) {
         api.customizeMessageActions { msg, defaults ->

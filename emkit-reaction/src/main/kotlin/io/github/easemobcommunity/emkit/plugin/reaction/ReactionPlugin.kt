@@ -71,7 +71,7 @@ class ReactionPlugin(
 ) : EmKitPlugin {
 
     override val id: String = PLUGIN_ID
-    override val version: String = "0.3.1"
+    override val version: String = "0.3.2"
 
     // 插件内部弹窗状态（通过 SlotIds.COMPOSER_BOTTOM 挂载渲染，登出时清空）
     private val pickerTargetMessage = MutableStateFlow<Message?>(null)

@@ -782,29 +782,17 @@ object EmKitSdk {
             MessageDownloadCombineOutput(messages = parsed.map { it.toKitMessage(convType) })
         }
 
-        // 举报消息（环信 Android 5.2.1 公开 API 未暴露 asyncReportMessage，兼容反射调用或回退本地反馈，宿主可 override）
-        EmKit.register(Ops.messageReport) { input: MessageReportInput, _: OpContext ->
-            val chatManager = emClient.chatManager()
-            val method = runCatching {
-                chatManager.javaClass.getMethod(
-                    "asyncReportMessage",
-                    String::class.java,
-                    String::class.java,
-                    String::class.java,
-                    EMCallBack::class.java
+        // 举报消息：环信 5.x 客户端 SDK 已不再支持消息举报，默认实现仅派发提示事件，
+        // 引导宿主通过 EmKit.override(Ops.messageReport) 对接自身业务 AppServer。
+        EmKit.register(Ops.messageReport) { _: MessageReportInput, _: OpContext ->
+            // 仅派发清晰反馈事件，不再调用任何 SDK 举报接口或反射残留方法
+            EmKit.emitEvent(
+                EventNames.FEEDBACK,
+                FeedbackPayload(
+                    kind = "info",
+                    messageKey = "环信 5.x SDK 不支持客户端消息举报，请宿主通过 override(Ops.messageReport) 对接业务 AppServer"
                 )
-            }.getOrNull()
-            if (method != null) {
-                awaitCallback { cb ->
-                    method.invoke(chatManager, input.messageId, input.tag, input.reason ?: "", cb)
-                }
-            } else {
-                Log.i(
-                    "EmKitSdk",
-                    "message.report fallback: msgId=${input.messageId}, tag=${input.tag}, reason=${input.reason}"
-                )
-            }
-            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "举报已提交"))
+            )
         }
 
         // 添加表情回应（asyncAddReaction）

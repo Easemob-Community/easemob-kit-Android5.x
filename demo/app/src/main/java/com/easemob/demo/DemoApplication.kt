@@ -37,10 +37,12 @@ import com.hyphenate.chat.EMClient
 import com.hyphenate.chat.EMOptions
 import io.github.easemobcommunity.emkit.catalog.ContactSearchUserInput
 import io.github.easemobcommunity.emkit.catalog.ContactSearchUserOutput
+import io.github.easemobcommunity.emkit.catalog.ConversationType
 import io.github.easemobcommunity.emkit.catalog.EventNames
 import io.github.easemobcommunity.emkit.catalog.FeedbackPayload
 import io.github.easemobcommunity.emkit.catalog.Location
 import io.github.easemobcommunity.emkit.catalog.LocationViewInput
+import io.github.easemobcommunity.emkit.catalog.MessageReportInput
 import io.github.easemobcommunity.emkit.catalog.MessageTranslateInput
 import io.github.easemobcommunity.emkit.catalog.MessageType
 import io.github.easemobcommunity.emkit.catalog.MessageTypeIds
@@ -67,7 +69,8 @@ import java.util.Locale
  * 职责边界：
  * 1. 初始化本地会话存储（DemoSessionStore）与环信 5.x SDK；
  * 2. 通过 EmKitSdk.setup 接入已初始化的 EMClient，并注入 tokenProvider；
- * 3. 通过 EmKit.override(Ops.contactSearchUser) 接入 server-demo 真模糊搜索。
+ * 3. 通过 EmKit.override(Ops.contactSearchUser) 接入 server-demo 真模糊搜索；
+ * 4. 通过 EmKit.override(Ops.messageReport) 接入 server-demo 业务侧消息举报。
  */
 class DemoApplication : Application() {
 
@@ -145,6 +148,34 @@ class DemoApplication : Application() {
                 DataLayer.upsertUsers(users)
                 ContactSearchUserOutput(items = users)
             }
+        }
+
+        // 3.5 覆盖 message.report，对接 server-demo POST /api/messages/report 业务侧消息举报
+        EmKit.override(Ops.messageReport) { input: MessageReportInput, _ ->
+            // 读取当前业务会话凭证，未登录时抛出可读错误由举报页提示
+            val sessionToken = DemoSessionStore.activeSessionToken
+            if (sessionToken.isBlank()) {
+                throw IllegalStateException("会话未登录，请重新登录后再举报")
+            }
+            // 从数据层补全被举报消息的会话 ID 与会话类型
+            val targetMessage = DataLayer.findMessage(input.messageId)
+            val conversationId = targetMessage?.conversationId.orEmpty()
+            val conversationType = if (targetMessage?.conversationType == ConversationType.GROUP) {
+                "group"
+            } else {
+                "single"
+            }
+            // 真实调用 server-demo 持久化消息举报记录
+            DemoApiClient.reportMessage(
+                sessionToken = sessionToken,
+                messageId = input.messageId,
+                tag = input.tag,
+                reason = input.reason.orEmpty(),
+                conversationId = conversationId,
+                conversationType = conversationType
+            )
+            // 提交成功后通过标准反馈事件通知宿主提示用户
+            EmKit.emitEvent(EventNames.FEEDBACK, FeedbackPayload("info", "举报已提交"))
         }
 
         // 4. 位置消息扩展点示范：通过 beforeSend/afterReceive 写入 ext.thumbnailUrl，并用自定义位置地图卡片统一渲染
